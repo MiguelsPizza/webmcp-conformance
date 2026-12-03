@@ -1,5 +1,5 @@
 {
-  "spec": "7567116",
+  "spec": "81a3baf",
   "comment": {
     "shows": "A tool resolving with undefined makes executeTool() reject with OperationError: undefined has no JSON serialization.",
     "spec": [

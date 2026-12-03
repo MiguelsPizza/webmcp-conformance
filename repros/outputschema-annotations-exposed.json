@@ -1,5 +1,5 @@
 {
-  "spec": "7567116",
+  "spec": "81a3baf",
   "comment": {
     "shows": "A Tool exposes the outputSchema it was registered with, and annotations with every hint defaulted to false.",
     "spec": [
