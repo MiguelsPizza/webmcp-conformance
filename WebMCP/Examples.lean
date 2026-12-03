@@ -171,4 +171,13 @@ def viewA : String := "tools:a||d|null|null|null"
     .getTools] ==
   ["ok", viewA, allOf ["err:AbortError", "err:TypeError", "ok"], viewA]
 
+-- `wait-for-tools`: `waitForToolsUntil()` returns in a document allowed to use "tools", and
+-- leaves the tools it lists alone. In the cross-origin `<iframe>` without `allow="tools"` it
+-- throws, and a rejected promise passed to it then goes unhandled. With no argument, Web IDL
+-- throws a TypeError first.
+#guard outcomes [.register (tool "a") none, .waitForToolsUntil .pending, .getTools,
+    .waitForToolsUntil .rejected 4, .waitForToolsUntil .fulfilled 4, .waitForToolsUntil .missing 4] ==
+  ["ok", "returned", "tools:a||d|null|null|null", "threw:err:NotAllowedError+unhandledrejection",
+   "threw:err:NotAllowedError", "threw:err:TypeError"]
+
 end WebMCP.Examples

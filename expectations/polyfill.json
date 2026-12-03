@@ -40,6 +40,15 @@
       "repro": "repros/cancel-skips-callback.json",
       "match": { "op": ["getTools", "register", "registerAbortSync", "execute"],
                  "after": [{ "behavior": "unregisterSelf" }, { "act": "cancel" }], "actual": "^" }
+    },
+    {
+      "id": "polyfill-waitForToolsUntil-cross-origin-policy",
+      "description": "In a cross-origin iframe that isn't allowed to use \"tools\", waitForToolsUntil() returns instead of throwing NotAllowedError. The method is synchronous, and the polyfill only learns a cross-origin frame's policy by messaging its parent, so it throws only when native policy introspection or a same-origin ancestor's allow attribute says no. TESTING.md in the polyfill lists this. Seen in 0.2.1 (#30) and #31.",
+      "spec": "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-waitfortoolsuntil",
+      "status": "implementation-bug",
+      "repro": "repros/waitForToolsUntil-cross-origin-policy.json",
+      "match": { "op": "waitForToolsUntil", "where": { "doc": 4 },
+                 "want": "^threw:err:NotAllowedError(\\+unhandledrejection)?$", "actual": "^returned$" }
     }
   ]
 }

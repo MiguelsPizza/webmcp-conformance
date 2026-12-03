@@ -11,6 +11,8 @@ origins (`harnessDocs`):
 * `executeTool()`: lookup by tool id in the `Tool`'s source document, the exposure check, input
   serialization, "invalid input", and how the callback's outcome becomes a result string or an
   error
+* `waitForToolsUntil()`: Web IDL conversion, the errors it throws, whether a rejected promise
+  passed to it is left unhandled, and the document's pending tool readiness count
 * calls started together without awaiting, with every outcome the spec's ordering allows
 
 Spec: <https://webmachinelearning.github.io/webmcp/> at upstream commit recorded in
@@ -49,6 +51,12 @@ for this slice or listed as not covered in the README:
   traversable navigable, and never navigates or unloads, so the "fully active", traversable and
   opaque-origin checks never fail and "target document unloaded" never happens. Each document's
   tool map is the part of `State.tools` tagged with its index.
+* The argument to `waitForToolsUntil()` is drawn from `ReadinessArg`. A promise that settles
+  does so before the harness's next call, so its reaction releases the call's hold on the
+  document's pending tool readiness count within the same operation. The implementation-defined
+  timeout that also releases it is not modelled: it only changes "tools ready", which only an
+  observation reads, and observations are not modelled. Issue #328 (tools ready starting false)
+  is not resolved, so tools ready starts true, as the spec says today.
 * `exposedTo` and `fromOrigins` entries are drawn from `OriginArg`: an origin's serialization, a
   URL with a path, a string the URL parser rejects, and a URL that isn't potentially trustworthy.
 * A `Tool` can be passed to `executeTool()` in any document. In a browser only a document that
@@ -73,6 +81,7 @@ for this slice or listed as not covered in the README:
 | unregister a tool (run by those abort steps) | `unregisterBySignal` |
 | `getTools()` | `getTools` |
 | `executeTool()` | `executeTool` |
+| `waitForToolsUntil()`, pending tool readiness count, tools ready | `waitForToolsUntil`, `State.readiness`, `toolsReady` |
 | tool execute steps | `toolExecuteSteps` |
 | invoke the execute callback | `invokeExecuteCallback`, `callbackResult` |
 | tool execution error, its corresponding exception name | `ToolExecutionError`, `ToolExecutionError.exceptionName` |
@@ -410,6 +419,25 @@ structure State where
       `ToolDef.signal`. It is kept so that `Proofs.lean` can state the spec's `Assert` in
       "unregister a tool" about the steps the spec actually runs. -/
   abortSteps : List (Nat × Nat) := []
+  /-- Every model context's "pending tool readiness count", as one entry per call that is still
+      counted (its promise hasn't settled), holding the document whose model context it is in.
+      Document `doc`'s count is the number of entries equal to `doc`. -/
+  readiness : List Nat := []
+  deriving Repr, DecidableEq
+
+/-- What `waitForToolsUntil()` is passed. Web IDL converts every value to a `Promise<any>`;
+    only a missing argument fails conversion. -/
+inductive ReadinessArg where
+  /-- No argument. -/
+  | missing
+  /-- A promise that is already fulfilled. -/
+  | fulfilled
+  /-- A promise that is already rejected, which nothing else handles. -/
+  | rejected
+  /-- A promise that never settles. -/
+  | pending
+  /-- A value that is not a promise, so it converts to a fulfilled promise. -/
+  | value
   deriving Repr, DecidableEq
 
 /-- The `signal` option of an `executeTool()` started in an `Op.concurrent`. -/
@@ -457,6 +485,9 @@ inductive Op where
   /-- Start each action in turn from one script in document `doc`, without awaiting any, then
       await them all. -/
   | concurrent (actions : List Action) (doc : Nat := 0)
+  /-- `waitForToolsUntil(arg)`, then let the page settle: the method returns or throws
+      synchronously, and the harness also reports whether `arg`'s rejection went unhandled. -/
+  | waitForToolsUntil (arg : ReadinessArg) (doc : Nat := 0)
   deriving Repr
 
 /-- What a call settles with. -/
@@ -474,6 +505,11 @@ inductive Outcome where
   | invalidRequest
   /-- The outcomes of the calls of an `Op.concurrent`, one per action, in order. -/
   | all (os : List Outcome)
+  /-- A method that returns `undefined` returned. -/
+  | returned
+  /-- A method threw this exception synchronously; `unhandled` when an `unhandledrejection`
+      event then fired for the promise it was passed. -/
+  | threw (e : Err) (unhandled : Bool)
   deriving Repr, BEq
 
 /-- One `Tool` as the harness prints it: its members separated by `|`, then `@<document>` when
@@ -506,6 +542,8 @@ def Outcome.render : Outcome → String
   | .result j       => "result:" ++ j
   | .invalidRequest => "invalid-request"
   | .all os         => "all:" ++ jsonArray (os.attach.map fun ⟨o, _⟩ => o.render)
+  | .returned       => "returned"
+  | .threw e u      => "threw:err:" ++ e.name ++ (if u then "+unhandledrejection" else "")
 
 /-- The outcomes the spec allows for one call, as the harness compares them: the outcome itself
     when there is one, or `any:` and a JSON array of every allowed outcome. -/
@@ -616,6 +654,30 @@ def registerAbortSync (s : State) (t : ModelContextTool) (sig : Nat)
   let (s', o) := registerTool s t (some sig) exp doc
   let (s'', _) := unregisterBySignal s' sig
   (s'', if o == .ok then .err .abort else o)
+
+/-- A document's "tools ready": true exactly when its model context's pending tool readiness
+    count is 0 ("update the tools ready state").
+    Spec: [#update-the-tools-ready-state](https://webmachinelearning.github.io/webmcp/#update-the-tools-ready-state) -/
+def toolsReady (s : State) (doc : Nat) : Bool :=
+  !s.readiness.contains doc
+
+/-- `waitForToolsUntil(arg)` in document `doc`, after the promise's reaction has run if it
+    settles. Web IDL converts `arg` to a new promise resolved with it, which marks a promise
+    passed in as handled; only a reaction marks that new promise as handled, so when the method
+    throws after conversion, a rejected `arg` is reported by an `unhandledrejection` event.
+    Spec: [#dom-modelcontext-waitfortoolsuntil](https://webmachinelearning.github.io/webmcp/#dom-modelcontext-waitfortoolsuntil) -/
+def waitForToolsUntil (s : State) (arg : ReadinessArg) (doc : Nat := 0) : State × Outcome :=
+  -- Web IDL: a missing required argument throws a TypeError before the method steps run.
+  if arg == .missing then (s, .threw .typeError false)
+  -- "If document is not fully active, then throw an "InvalidStateError" DOMException." (Every
+  -- document is fully active.)
+  -- "If document is not allowed to use the "tools" feature, then throw a "NotAllowedError"
+  -- DOMException."
+  else if !docAllowed s doc then (s, .threw .notAllowed (arg == .rejected))
+  -- "Increment context's pending tool readiness count by 1." "React to promise: If promise was
+  -- fulfilled or rejected, then run releaseSteps", which decrements it again, once.
+  else if arg == .pending then ({ s with readiness := s.readiness ++ [doc] }, .returned)
+  else (s, .returned)
 
 /-- The `Tool` view of a tool definition, as `getTools()` in document `caller` builds it. -/
 def ToolDef.view (caller : Nat) (d : ToolDef) : ToolView :=
@@ -969,6 +1031,7 @@ def step (s : State) : Op → List (State × Outcome)
   | .getTools fo doc                 => [getTools s fo doc]
   | .execute c i input doc           => [executeTool s c i input doc]
   | .concurrent as doc               => concurrent s as doc
+  | .waitForToolsUntil arg doc       => [waitForToolsUntil s arg doc]
 
 /-- A sequence of operations, each awaited before the next: every allowed sequence of outcomes,
     with the state it leaves. -/

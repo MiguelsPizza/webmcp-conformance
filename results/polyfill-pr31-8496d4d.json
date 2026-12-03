@@ -1,0 +1,50 @@
+{
+  "target": "polyfill:webmcp-polyfill/dist/polyfill.js",
+  "implementation": {
+    "kind": "polyfill",
+    "path": "webmcp-polyfill/dist/polyfill.js",
+    "package": "@w3c/webmcp-polyfill",
+    "version": "0.2.0",
+    "commit": "8496d4d76199be9472c1569f6b694c991c92c43c",
+    "remote": "https://github.com/webmachinelearning/webmcp-polyfill"
+  },
+  "browser": {
+    "name": "chromium",
+    "version": "157.0.8103.78",
+    "playwright": "1.63.0"
+  },
+  "spec": "47e2b99",
+  "corpus": {
+    "file": "corpus/spec-47e2b99.json",
+    "spec": "47e2b99",
+    "seed": 7,
+    "traces": 1000
+  },
+  "date": "2026-11-27T23:27:56.323Z",
+  "expectations": {
+    "file": "expectations/polyfill.json",
+    "applied": [
+      "polyfill-policy-checked-after-arguments",
+      "polyfill-duplicate-name-checked-late",
+      "polyfill-cancel-skips-callback",
+      "polyfill-waitForToolsUntil-cross-origin-policy"
+    ],
+    "skipped": [
+      "polyfill-0.1-absent-members-undefined"
+    ]
+  },
+  "counts": {
+    "traces": 1000,
+    "calls": 6872,
+    "compared": 6872,
+    "agree": 6658,
+    "expected": {
+      "polyfill-policy-checked-after-arguments": 21,
+      "polyfill-duplicate-name-checked-late": 2,
+      "polyfill-cancel-skips-callback": 0,
+      "polyfill-waitForToolsUntil-cross-origin-policy": 191
+    },
+    "unexpected": 0
+  },
+  "unexpected": []
+}

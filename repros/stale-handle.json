@@ -1,5 +1,5 @@
 {
-  "spec": "47e2b99",
+  "spec": "7567116",
   "comment": {
     "shows": "A Tool taken from getTools() whose registration was aborted must not run the tool that later reuses its name.",
     "spec": [

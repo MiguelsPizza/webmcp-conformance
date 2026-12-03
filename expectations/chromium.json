@@ -50,6 +50,14 @@
       "status": "implementation-lag",
       "versions": "<160",
       "match": { "op": "execute", "rewrite": [{ "from": "^err:NotFoundError$", "to": "err:UnknownError" }] }
+    },
+    {
+      "id": "chromium-157-no-waitForToolsUntil",
+      "description": "Chromium 157 has no waitForToolsUntil(), so calling it throws a TypeError (not a function) and leaves a rejected promise passed to it unhandled. The spec added it in webmcp#373.",
+      "spec": "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-waitfortoolsuntil",
+      "status": "implementation-lag",
+      "versions": "<160",
+      "match": { "op": "waitForToolsUntil", "actual": "^threw:err:TypeError(\\+unhandledrejection)?$" }
     }
   ]
 }

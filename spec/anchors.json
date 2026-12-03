@@ -1,5 +1,5 @@
 {
-  "spec": "47e2b99",
+  "spec": "7567116",
   "anchors": [
     {
       "anchor": "tool-definition",
@@ -75,6 +75,16 @@
       "anchor": "permissions-policy",
       "marker": "<h3 id=\"permissions-policy\">",
       "sha256": "1e9005784661906c"
+    },
+    {
+      "anchor": "dom-modelcontext-waitfortoolsuntil",
+      "marker": "<dfn method for=ModelContext>waitForToolsUntil(",
+      "sha256": "b58c05ed95772580"
+    },
+    {
+      "anchor": "update-the-tools-ready-state",
+      "marker": "To <dfn>update the tools ready state</dfn>",
+      "sha256": "6b9d84eb1a6b40f1"
     }
   ]
 }

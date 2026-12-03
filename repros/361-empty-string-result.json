@@ -1,5 +1,5 @@
 {
-  "spec": "47e2b99",
+  "spec": "7567116",
   "comment": {
     "shows": "A tool resolving with \"\" gives executeTool() the JSON string \"\" (two quote characters).",
     "spec": [
