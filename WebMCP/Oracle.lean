@@ -100,6 +100,12 @@ def parseExecSignal : String → Except String ExecSignal
   | "none" => pure .none | "live" => pure .live | "aborted" => pure .aborted
   | s => throw s!"bad execution signal {s}"
 
+/-- Parse a `waitForToolsUntil()` argument's wire value. -/
+def parseReadinessArg : String → Except String ReadinessArg
+  | "missing" => pure .missing | "fulfilled" => pure .fulfilled | "rejected" => pure .rejected
+  | "pending" => pure .pending | "value" => pure .value
+  | s => throw s!"bad waitForToolsUntil argument {s}"
+
 /-- Parse one action of a `concurrent` operation. -/
 def parseAction (j : Json) : Except String Action := do
   match ← (← field j "act").getStr? with
@@ -129,6 +135,8 @@ def parseOp (j : Json) : Except String Op := do
   | "execute" =>
     pure (.execute (← (← field j "call").getNat?) (← (← field j "index").getNat?)
       (← parseInput (← (← field j "input").getStr?)) (← parseDoc j))
+  | "waitForToolsUntil" =>
+    pure (.waitForToolsUntil (← parseReadinessArg (← (← field j "arg").getStr?)) (← parseDoc j))
   | "concurrent" =>
     pure (.concurrent (← (← (← field j "actions").getArr?).toList.mapM parseAction) (← parseDoc j))
   | o => throw s!"bad op {o}"

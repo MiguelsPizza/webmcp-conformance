@@ -595,6 +595,21 @@ theorem registerAbortSync_invariant {s : State} (h : Invariant s) (t : ModelCont
     Invariant (registerAbortSync s t sig exp doc).1 :=
   unregisterBySignal_invariant (registerTool_invariant h t (some sig) exp doc) sig
 
+/-- `waitForToolsUntil()` changes nothing but the pending tool readiness count. -/
+theorem waitForToolsUntil_state (s : State) (arg : ReadinessArg) (doc : Nat) :
+    ∃ r, (waitForToolsUntil s arg doc).1 = { s with readiness := r } := by
+  unfold waitForToolsUntil
+  repeat' split
+  all_goals exact ⟨_, rfl⟩
+
+theorem waitForToolsUntil_spec {s : State} (h : Invariant s) (arg : ReadinessArg) (doc : Nat) :
+    Invariant (waitForToolsUntil s arg doc).1 ∧ Evolves s (waitForToolsUntil s arg doc).1 := by
+  obtain ⟨r, hr⟩ := waitForToolsUntil_state s arg doc
+  rw [hr]
+  refine ⟨?_, ⟨rfl, Nat.le_refl _, fun _ hd => .inl hd⟩⟩
+  cases h
+  constructor <;> assumption
+
 /-- Every allowed outcome of an operation leaves a state where the invariant holds, and that
     state evolved from the one before. -/
 theorem step_spec {s : State} (h : Invariant s) (op : Op) :
@@ -612,6 +627,7 @@ theorem step_spec {s : State} (h : Invariant s) (op : Op) :
       | exact ⟨unregisterBySignal_invariant h _, unregisterBySignal_evolves s _⟩
       | exact ⟨getTools_invariant h _ _, getTools_evolves s _ _⟩
       | exact executeTool_spec h _ _ _ _
+      | exact waitForToolsUntil_spec h _ _
 
 theorem step_invariant {s : State} (h : Invariant s) (op : Op) :
     ∀ p ∈ step s op, Invariant p.1 :=
@@ -1417,6 +1433,40 @@ theorem unregisterSelf_completes {s : State} (h : Invariant s) {call k : Nat}
     callbackAborts, hb, hobj, hg, invokeExecuteCallback, callbackResult, completionOutcome,
     unregisterBySignal_of_fresh hfresh]
 
+/-! ### `waitForToolsUntil()` -/
+
+/-- `waitForToolsUntil()` doesn't change what any later `getTools()` returns, from any document:
+    the pending tool readiness count is only read by observations. -/
+theorem waitForToolsUntil_getTools (s : State) (arg : ReadinessArg) (doc : Nat)
+    (fo : List OriginArg) (caller : Nat) :
+    (getTools (waitForToolsUntil s arg doc).1 fo caller).2 = (getTools s fo caller).2 := by
+  obtain ⟨r, hr⟩ := waitForToolsUntil_state s arg doc
+  rw [hr]
+  simp only [getTools, discover, requested, docAllowed, docOrigin]
+  by_cases hc : (Option.map (fun x => x.allowed) s.docs[caller]?).getD false = true <;>
+    simp only [hc] <;> cases parseOrigins fo <;> rfl
+
+/-- In a document not allowed to use "tools", `waitForToolsUntil()` throws: a `TypeError` with
+    no argument, otherwise a `NotAllowedError`, and then a rejected promise it was passed is
+    reported as unhandled. It never marks the document's tools as not ready. -/
+theorem waitForToolsUntil_not_allowed {s : State} {doc : Nat} (ha : docAllowed s doc = false)
+    (arg : ReadinessArg) :
+    (waitForToolsUntil s arg doc).1 = s ∧
+    (waitForToolsUntil s arg doc).2 =
+      if arg = .missing then .threw .typeError false
+      else .threw .notAllowed (arg == .rejected) := by
+  cases arg <;> simp [waitForToolsUntil, ha]
+
+/-- A promise that never settles marks its own document's tools as not ready, and no other
+    document's; one that settles leaves every document's tools ready state as it was. (The
+    implementation-defined timeout that would later mark them ready again is not modelled.) -/
+theorem waitForToolsUntil_toolsReady {s : State} {doc : Nat} (ha : docAllowed s doc = true)
+    (arg : ReadinessArg) (other : Nat) :
+    toolsReady (waitForToolsUntil s arg doc).1 other =
+      if arg = .pending then toolsReady s other && other != doc else toolsReady s other := by
+  cases arg <;> simp [waitForToolsUntil, ha, toolsReady] <;>
+    by_cases ho : other = doc <;> simp [ho]
+
 end WebMCP
 
 -- Fail the build if any theorem above comes to rest on `sorry` or an extra axiom.
@@ -1466,3 +1516,9 @@ end WebMCP
 #guard_msgs in #print axioms WebMCP.concurrent_not_exposed
 /-- info: 'WebMCP.asyncStep_not_exposed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.asyncStep_not_exposed
+/-- info: 'WebMCP.waitForToolsUntil_getTools' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.waitForToolsUntil_getTools
+/-- info: 'WebMCP.waitForToolsUntil_not_allowed' depends on axioms: [propext] -/
+#guard_msgs in #print axioms WebMCP.waitForToolsUntil_not_allowed
+/-- info: 'WebMCP.waitForToolsUntil_toolsReady' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.waitForToolsUntil_toolsReady

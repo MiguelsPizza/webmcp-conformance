@@ -233,6 +233,22 @@ function genTrace(r) {
   return ops;
 }
 
+// waitForToolsUntil() calls, sprinkled into a trace from their own random stream, so adding them
+// left every other operation of the corpus as it was. They lean on the document that isn't
+// allowed to use "tools", where the interesting outcomes are.
+const READINESS_ARGS = [[3, "fulfilled"], [3, "rejected"], [2, "pending"], [1, "value"], [1, "missing"]];
+function withWaits(ops, r) {
+  if (r() < 0.5) return ops;
+  const out = [...ops];
+  const n = 1 + Math.floor(r() * 2);
+  for (let i = 0; i < n; i++) {
+    const at = Math.floor(r() * (out.length + 1));
+    const doc = choose(r, [[4, 0], [1, 1], [1, 2], [1, 3], [3, 4]]);
+    out.splice(at, 0, { op: "waitForToolsUntil", arg: choose(r, READINESS_ARGS), doc });
+  }
+  return out;
+}
+
 // Execute ops need a Tool that some earlier getTools() returned. The oracle's answers to the
 // earlier operations say how many each getTools() call returned (the fewest, where the spec
 // allows several outcomes; none for one in a `concurrent` operation), so each execute is
@@ -331,11 +347,12 @@ const ask = async (ops) => {
 // Random traces with their execute ops resolved against the oracle's getTools() answers.
 async function generate(count, seed) {
   const r = rng(seed);
+  const waits = rng(seed ^ 0x2f6b9a1d);
   const traces = [];
   for (let t = 0; t < count; t++) {
     const ops = [];
     let known = [];
-    for (const op of genTrace(r)) {
+    for (const op of withWaits(genTrace(r), waits)) {
       if (!needsTool(op)) { ops.push(op); continue; }
       if (known.length !== ops.length) known = await ask(ops);
       const resolved = resolveOne(op, ops, known);
@@ -502,8 +519,37 @@ function pageRunner(origins, docOrigins) {
     });
     return "all:" + JSON.stringify(await Promise.all(started));
   };
+  // waitForToolsUntil() returns or throws synchronously. A rejected promise passed to it must be
+  // marked as handled by the method's reaction; where the method throws first, it isn't, and an
+  // unhandledrejection event reports it. Waiting a little lets that event fire.
+  const waitForToolsUntil = async (op) => {
+    const reason = new Error("not ready");
+    let unhandled = false;
+    const onUnhandled = (e) => {
+      if (e.reason === reason) { unhandled = true; e.preventDefault(); }
+    };
+    window.addEventListener("unhandledrejection", onUnhandled);
+    let out;
+    try {
+      const args = {
+        missing: () => [],
+        fulfilled: () => [Promise.resolve()],
+        rejected: () => [Promise.reject(reason)],
+        pending: () => [new Promise(() => {})],
+        value: () => [5],
+      }[op.arg]();
+      const v = mc.waitForToolsUntil(...args);
+      out = v === undefined ? "returned" : `returned-value:${String(v)}`;
+    } catch (e) {
+      out = `threw:${errName(e)}`;
+    }
+    await new Promise((res) => setTimeout(res, 30));
+    window.removeEventListener("unhandledrejection", onUnhandled);
+    return unhandled ? `${out}+unhandledrejection` : out;
+  };
   window.__webmcpRun = async (op) => {
     if (op.op === "concurrent") return concurrent(op);
+    if (op.op === "waitForToolsUntil") return waitForToolsUntil(op);
     if (op.op === "register") {
       const signal = op.signal == null ? null : controller(op.signal).signal;
       return settle(() => mc.registerTool(tool(op), registerOptions(op, signal)), done);

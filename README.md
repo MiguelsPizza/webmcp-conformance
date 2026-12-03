@@ -17,6 +17,7 @@ Each implementation replayed the same 1,000 recorded sequences (6,146 calls). [R
 - The polyfill at [PR #25](https://github.com/w3c-oss/webmcp-polyfill/pull/25) (63ddbfd) agrees on 6,123 calls. The other 23 come from two bugs. It checks the "tools" permissions policy after the arguments, so a frame without that permission gets the wrong error. And when one script registers the same name twice without awaiting, it notices the duplicate too late.
 - Polyfill main (4c01562) also returns plain dictionaries instead of `Tool` objects, and an old `Tool` can run a newer tool that reused its name. PR #25 fixes both.
 - When you abort `executeTool()`'s signal, both polyfill builds skip the tool's callback. The spec rejects with `AbortError` but still runs the callback, and Chromium 157 runs it too. I suspect this is a spec issue rather than a polyfill bug.
+- `waitForToolsUntil()` ([#373](https://github.com/webmachinelearning/webmcp/pull/373)) is in the model now, and the corpus has 726 calls to it on top of the 6,146 above. Polyfill PRs [#30](https://github.com/w3c-oss/webmcp-polyfill/pull/30) and [#31](https://github.com/w3c-oss/webmcp-polyfill/pull/31) get every one right except in the cross-origin frame without `allow="tools"`, where the polyfill returns instead of throwing `NotAllowedError` (191 calls). The polyfill can't learn that frame's policy without messaging its parent, and the method is synchronous, so this is a known limitation its TESTING.md lists.
 - Chromium 157 (Playwright's 157.0.8103.78) has #361 plus five places where it still follows an older draft of the spec, such as `UnknownError` where the spec now says `OperationError` or `NotFoundError`. Canary fixes all five, and a hand run on Chrome 157.0.8103.80 hit four of them. Separately, `getTools()` and `registerTool()` sometimes never settle in a same-origin iframe that itself embeds a cross-origin frame.
 
 I also scored the model against the official web-platform-tests. 89 of WPT's 211 subtests test things the model covers. The model agrees with them everywhere except 13 assertions that hinge on #361. A few assertions use values the model can't express; [wpt/README.md](wpt/README.md) lists them. Where WPT and the spec disagree, the model follows the spec.
@@ -31,7 +32,7 @@ You don't need Lean. The corpus records the model's expected outcome for every c
 
 ```
 npm install && npx playwright install chromium
-node harness/run.cjs chromium --replay corpus/spec-47e2b99.json
+node harness/run.cjs chromium --replay corpus/spec-7567116.json
 ```
 
 The first argument is the target:
@@ -40,14 +41,15 @@ The first argument is the target:
 - `chromium:<path to a Chrome binary>` is any other Chromium build, such as Canary or your own.
 - `polyfill:<path to dist/polyfill.js>` injects the polyfill into Playwright's Chromium.
 
-Here's the output for polyfill PR #25:
+Here's the output for polyfill PR #31:
 
 ```
-target polyfill:polyfill-pr25/dist/polyfill.js, browser 157.0.8103.78, polyfill 0.1.1 at 63ddbfd
-expectations expectations/polyfill.json: 4 apply
-1000 traces, 6146 operations, 6146 compared: 6123 agree, 23 expected divergences, 0 unexpected
+target polyfill:webmcp-polyfill/dist/polyfill.js, browser 157.0.8103.78, polyfill 0.2.0 at 8496d4d
+expectations expectations/polyfill.json: 4 apply, 1 not for this version
+1000 traces, 6872 operations, 6872 compared: 6658 agree, 214 expected divergences, 0 unexpected
   expected    21  polyfill-policy-checked-after-arguments
   expected     2  polyfill-duplicate-name-checked-late
+  expected   191  polyfill-waitForToolsUntil-cross-origin-policy
 no unexpected divergences
 ```
 
@@ -59,7 +61,7 @@ Firefox and WebKit have no target yet. Playwright can drive Firefox, but the har
 
 ## Main results
 
-The proofs are in [`WebMCP/Proofs.lean`](WebMCP/Proofs.lean), about the model at spec commit [`47e2b99`](spec/anchors.json). A state is reachable if some sequence of calls gets there from an empty page, in any order the spec allows. A tool is exposed to an origin if it's that origin's own tool or lists the origin in `exposedTo`. A document is allowed to use tools if the "tools" permissions policy lets it. Proved about the model:
+The proofs are in [`WebMCP/Proofs.lean`](WebMCP/Proofs.lean), about the model at spec commit [`7567116`](spec/anchors.json). A state is reachable if some sequence of calls gets there from an empty page, in any order the spec allows. A tool is exposed to an origin if it's that origin's own tool or lists the origin in `exposedTo`. A document is allowed to use tools if the "tools" permissions policy lets it. Proved about the model:
 
 - In every reachable state, tool names are unique within a document, every registered tool is valid and lives in a document allowed to use tools, and every `Tool` object's name, `source` and `origin` match the registration it points to.
 - `getTools()` only returns tools exposed to the caller's origin, from documents allowed to use tools that are same origin with the caller or listed in `fromOrigins`.
@@ -82,7 +84,7 @@ theorem executeTool_not_exposed {s : State} {call k : Nat} {tool : ToolObject}
     (executeTool s call k x c).2 = .err .notFound
 ```
 
-The other 19 theorems are on the [Proofs page](https://miguelspizza.github.io/webmcp-conformance/WebMCP/Proofs.html), each with a docstring saying what it states. [`WebMCP/Examples.lean`](WebMCP/Examples.lean) checks hand-written traces against the outcomes the spec requires.
+The other 22 theorems are on the [Proofs page](https://miguelspizza.github.io/webmcp-conformance/WebMCP/Proofs.html), each with a docstring saying what it states. [`WebMCP/Examples.lean`](WebMCP/Examples.lean) checks hand-written traces against the outcomes the spec requires.
 
 ## Scope
 
@@ -92,6 +94,7 @@ Covered:
 - `registerTool()`: Web IDL conversion, validation in spec order, schemas, `exposedTo`, unregistration through the signal, permissions policy
 - `getTools()`: `fromOrigins`, which documents and tools the caller sees, the members of each `Tool`, order
 - `executeTool()`: lookup in the `Tool`'s source document, the exposure check, input, results and errors
+- `waitForToolsUntil()`: what it throws and in what order, whether a rejected promise passed to it goes unhandled, and the document's pending tool readiness count
 - Calls started from one script before any is awaited (`Op.concurrent`), including aborting an execution's signal, in every order the spec allows
 
 Not covered yet:
@@ -100,6 +103,7 @@ Not covered yet:
 - Calls from several documents' scripts at once
 - Callbacks that do more than settle or unregister their own tool
 - Navigation and unloading, documents in other traversables, opaque origins, other frame trees
+- What a browser agent sees: observations, "tools ready", and `waitForToolsUntil()`'s timeout
 
 Author-supplied values come from small fixed sets. The header of `Model.lean` lists every simplification.
 

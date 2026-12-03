@@ -1,0 +1,36 @@
+{
+  "spec": "7567116",
+  "comment": {
+    "shows": "In the cross-origin iframe that does not delegate the \"tools\" feature, waitForToolsUntil() throws NotAllowedError. When it throws, nothing reacts to the promise it was passed, so a rejected one is reported by an unhandledrejection event.",
+    "spec": [
+      "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-waitfortoolsuntil",
+      "https://webmachinelearning.github.io/webmcp/#permissions-policy"
+    ],
+    "model": "threw:err:NotAllowedError  /  threw:err:NotAllowedError+unhandledrejection",
+    "observed": {
+      "polyfill PR #30 (dd568b4)": "returned  /  returned",
+      "polyfill PR #31 (8496d4d)": "returned  /  returned",
+      "Chromium 157.0.8103.78 (Playwright 1.63.0 bundled)": "no waitForToolsUntil(): threw:err:TypeError  /  threw:err:TypeError+unhandledrejection"
+    }
+  },
+  "traces": [
+    {
+      "ops": [
+        {
+          "op": "waitForToolsUntil",
+          "arg": "fulfilled",
+          "doc": 4
+        },
+        {
+          "op": "waitForToolsUntil",
+          "arg": "rejected",
+          "doc": 4
+        }
+      ],
+      "want": [
+        "threw:err:NotAllowedError",
+        "threw:err:NotAllowedError+unhandledrejection"
+      ]
+    }
+  ]
+}

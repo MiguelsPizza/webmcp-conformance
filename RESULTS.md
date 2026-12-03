@@ -23,6 +23,21 @@ Per-id counts count each action of a `concurrent` operation, so they can sum to 
 
 The exported WPT tests for these findings, and how each target does on them, are in [`wpt-export/`](wpt-export/README.md).
 
+## waitForToolsUntil()
+
+Added 2026-11-27 for spec 47e2b99 ([#373](https://github.com/webmachinelearning/webmcp/pull/373)); the model is now at 7567116, where [#400](https://github.com/webmachinelearning/webmcp/pull/400) turned the pending promises into a count, which changes nothing a page can see. The corpus `corpus/spec-7567116.json` is the old one plus 726 `waitForToolsUntil()` calls, drawn from their own random stream so the other 6,146 calls and their outcomes didn't change. The rows above predate it.
+
+| Implementation | Result | Source |
+|---|---|---|
+| Polyfill [PR #31](https://github.com/w3c-oss/webmcp-polyfill/pull/31) (8496d4d) | Agrees on 6,658 of 6,872 calls and on 6,568 of 6,808 live (seed 11). The rest are the two `registerTool()` bugs below and one new one: 191 `waitForToolsUntil()` calls in the cross-origin frame without `allow="tools"` | generated: [replay](results/polyfill-pr31-8496d4d.json), [live](results/polyfill-pr31-8496d4d-live.json) |
+| Polyfill [PR #30](https://github.com/w3c-oss/webmcp-polyfill/pull/30) (dd568b4) | Same as PR #31 | replayed, not saved |
+| Polyfill 0.2.1, main (df7983e), with PR #30 merged | Same as PR #31 | generated: [replay](results/polyfill-main-df7983e.json) |
+| Chromium 157.0.8103.78 | No `waitForToolsUntil()` yet, expected as `chromium-157-no-waitForToolsUntil` | replayed, not saved |
+
+**In a cross-origin frame without "tools", `waitForToolsUntil()` returns instead of throwing** (PR #30 and #31). The spec throws `NotAllowedError`, and since nothing then reacts to the promise, a rejected one is reported as unhandled. The polyfill's method is synchronous and it only learns a cross-origin frame's policy by asking the parent, so it throws only when it can tell locally. Its TESTING.md already lists this. Everything else matches: `TypeError` with no argument in every frame, and no unhandled rejection when the call returns. The frame tree has no same-origin frame that isn't allowed, so the polyfill's own `NotAllowedError` path isn't exercised. *Implementation bug*, known. Repro: [`waitForToolsUntil-cross-origin-policy`](repros/waitForToolsUntil-cross-origin-policy.json). Expected as `polyfill-waitForToolsUntil-cross-origin-policy`.
+
+PR #31 also rejects tool descriptions that are only ASCII whitespace. That follows the open spec PR [#393](https://github.com/webmachinelearning/webmcp/pull/393), not the current spec, so the model still accepts them. The corpus has no whitespace-only descriptions, so it doesn't show up there; a hand-made trace with `" \t\n"` does.
+
 ## Polyfill
 
 1. **`getTools()` returns dictionaries, not `Tool` objects.** Absent `inputSchema`, `outputSchema` and `annotations` come back `undefined` where a `Tool` exposes `null`. *Lagging the spec* ([#348](https://github.com/webmachinelearning/webmcp/pull/348)), fixed by PR #25. Repro: [`absent-members-null`](repros/absent-members-null.json). Listed in [`expectations/polyfill.json`](expectations/polyfill.json) for versions below 0.2.0, so the run goes on to find the next one.
