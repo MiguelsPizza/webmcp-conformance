@@ -1,5 +1,5 @@
 {
-  "spec": "7567116",
+  "spec": "81a3baf",
   "comment": {
     "shows": "Input whose JSON serialization is not an object (here an object whose toJSON() returns 5) makes executeTool() reject with DataError.",
     "spec": [

@@ -1,5 +1,5 @@
 {
-  "spec": "7567116",
+  "spec": "81a3baf",
   "comment": {
     "shows": "Executing a Tool whose registration was aborted rejects with NotFoundError.",
     "spec": [

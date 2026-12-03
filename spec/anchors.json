@@ -1,10 +1,10 @@
 {
-  "spec": "7567116",
+  "spec": "81a3baf",
   "anchors": [
     {
       "anchor": "tool-definition",
       "marker": "A <dfn>tool definition</dfn>",
-      "sha256": "93adb7aa0f403003"
+      "sha256": "af57c2e2c96cdc30"
     },
     {
       "anchor": "tool-execution-error",
@@ -19,12 +19,12 @@
     {
       "anchor": "invoke-the-execute-callback",
       "marker": "To <dfn>invoke the execute callback</dfn>",
-      "sha256": "e17f20642abdf09a"
+      "sha256": "112fe5936156d135"
     },
     {
       "anchor": "model-context-unregister-a-tool",
       "marker": "To <dfn for=\"model context\">unregister a tool</dfn>",
-      "sha256": "18ab5e15101a52ee"
+      "sha256": "d966b3d9fadfab12"
     },
     {
       "anchor": "serialize-a-tool-schema",
@@ -34,7 +34,7 @@
     {
       "anchor": "dom-modelcontext-registertool",
       "marker": "<dfn method for=ModelContext>registerTool(",
-      "sha256": "81216e1cb309ae49"
+      "sha256": "38e96c5ff7d0bf58"
     },
     {
       "anchor": "dom-modelcontext-gettools",
@@ -44,7 +44,7 @@
     {
       "anchor": "dom-modelcontext-executetool",
       "marker": "<dfn method for=ModelContext>executeTool(",
-      "sha256": "a0472ad2635a9ce7"
+      "sha256": "e8adfbed886dbecd"
     },
     {
       "anchor": "model-context-tool",
@@ -74,7 +74,7 @@
     {
       "anchor": "permissions-policy",
       "marker": "<h3 id=\"permissions-policy\">",
-      "sha256": "1e9005784661906c"
+      "sha256": "5fc41bebb4529f0d"
     },
     {
       "anchor": "dom-modelcontext-waitfortoolsuntil",
