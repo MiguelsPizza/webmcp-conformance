@@ -11,6 +11,8 @@ I borrowed the setup from [Cedar](https://github.com/cedar-policy/cedar-spec), w
 
 ## What it found
 
+These runs are from spec commit `7567116`, when tools were still registered with `document.modelContext.registerTool()` and run with `executeTool()`. The model and the corpus have since moved to `8364133` (`window.toolManager`, `naturalLanguageProperties`, `Tool.execute()`), and I haven't redone the runs below against it yet.
+
 Each implementation replayed the same 1,000 recorded sequences (6,146 calls). [RESULTS.md](RESULTS.md) has the details and a minimal repro for each finding.
 
 - Chrome Canary 160 agrees on every call except one open spec question, [#361](https://github.com/webmachinelearning/webmcp/issues/361): should `executeTool()` return a tool's result JSON-encoded (`"hi"`), as the spec says, or as a plain string (`hi`), as Chrome does? WPT currently follows Chrome.
@@ -32,7 +34,7 @@ You don't need Lean. The corpus records the model's expected outcome for every c
 
 ```
 npm install && npx playwright install chromium
-node harness/run.cjs chromium --replay corpus/spec-7567116.json
+node harness/run.cjs chromium --replay corpus/spec-8364133.json
 ```
 
 The first argument is the target:
@@ -61,40 +63,41 @@ Firefox and WebKit have no target yet. Playwright can drive Firefox, but the har
 
 ## Main results
 
-The proofs are in [`WebMCP/Proofs.lean`](WebMCP/Proofs.lean), about the model at spec commit [`7567116`](spec/anchors.json). A state is reachable if some sequence of calls gets there from an empty page, in any order the spec allows. A tool is exposed to an origin if it's that origin's own tool or lists the origin in `exposedTo`. A document is allowed to use tools if the "tools" permissions policy lets it. Proved about the model:
+The proofs are in [`WebMCP/Proofs.lean`](WebMCP/Proofs.lean), about the model at spec commit [`8364133`](spec/anchors.json). A state is reachable if some sequence of calls gets there from an empty page, in any order the spec allows. A tool is exposed to an origin if it's that origin's own tool or lists the origin in `exposedTo`. A document is allowed to use tools if the "tools" permissions policy lets it. Proved about the model:
 
 - In every reachable state, tool names are unique within a document, every registered tool is valid and lives in a document allowed to use tools, and every `Tool` object's name, `source` and `origin` match the registration it points to.
 - `getTools()` only returns tools exposed to the caller's origin, from documents allowed to use tools that are same origin with the caller or listed in `fromOrigins`.
-- A tool never runs for an origin it isn't exposed to. `executeTool()` rejects before the callback runs, also when started alongside other calls.
+- A tool never runs for an origin it isn't exposed to. `Tool.execute()` rejects before the callback runs, also when started alongside other calls.
+- `Tool.execute()` runs on behalf of the document whose `getTools()` returned the `Tool`. That document was allowed to use tools and was only given tools exposed to its origin, so the policy check and the exposure check `execute()` repeats can't fail: it only rejects for an input it can't serialize or a registration that is gone.
 - A `Tool` whose registration is gone never runs anything again, even if a new tool takes its name.
 - The spec's three `Assert` steps can never fail.
 - The races described in the spec's notes come out as the notes say: unregistering a tool while it executes, aborting an execution, and a tool that unregisters itself.
 
-For Lean readers, here are the central theorem and the exposure check for one awaited call. `run {} ops` is every way the calls `ops` can play out from an empty page, and `Invariant` includes everything in the first bullet. If the registration behind `tool` isn't exposed to the origin of caller `c`, `executeTool()` rejects with one of three errors:
+For Lean readers, here are the central theorem and the exposure check for one awaited call. `run {} ops` is every way the calls `ops` can play out from an empty page, and `Invariant` includes everything in the first bullet. If the registration behind `tool` isn't exposed to the origin of its caller, the document it was created for (`tool.realm`), `execute()` rejects with one of three errors:
 
 ```lean
 theorem reachable_invariant (ops : List Op) : ∀ p ∈ run {} ops, Invariant p.1
 
 theorem executeTool_not_exposed {s : State} {call k : Nat} {tool : ToolObject}
-    (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) (x : Input) (c : Nat)
+    (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) (x : Input)
     (hnot : ∀ d ∈ s.tools, d.id = tool.id →
-      toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s c) = false) :
-    (executeTool s call k x c).2 = .err .notAllowed ∨
-    (executeTool s call k x c).2 = .err .typeError ∨
-    (executeTool s call k x c).2 = .err .notFound
+      toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s tool.realm) = false) :
+    (executeTool s call k x).2 = .err .notAllowed ∨
+    (executeTool s call k x).2 = .err .typeError ∨
+    (executeTool s call k x).2 = .err .notFound
 ```
 
-The other 22 theorems are on the [Proofs page](https://miguelspizza.github.io/webmcp-conformance/WebMCP/Proofs.html), each with a docstring saying what it states. [`WebMCP/Examples.lean`](WebMCP/Examples.lean) checks hand-written traces against the outcomes the spec requires.
+The other theorems are on the [Proofs page](https://miguelspizza.github.io/webmcp-conformance/WebMCP/Proofs.html), each with a docstring saying what it states. [`WebMCP/Examples.lean`](WebMCP/Examples.lean) checks hand-written traces against the outcomes the spec requires.
 
 ## Scope
 
 Covered:
 
 - A fixed frame tree of five documents on three origins (`harnessDocs` in [`Model.lean`](WebMCP/Model.lean)), one of them a cross-origin `<iframe>` that doesn't delegate "tools"
-- `registerTool()`: Web IDL conversion, validation in spec order, schemas, `exposedTo`, unregistration through the signal, permissions policy
+- `ToolManager.registerTool()`: Web IDL conversion, validation in spec order, with and without `naturalLanguageProperties`, schemas, `exposedTo`, unregistration through the signal, permissions policy
 - `getTools()`: `fromOrigins`, which documents and tools the caller sees, the members of each `Tool`, order
-- `executeTool()`: lookup in the `Tool`'s source document, the exposure check, input, results and errors
-- `waitForToolsUntil()`: what it throws and in what order, whether a rejected promise passed to it goes unhandled, and the document's pending tool readiness count
+- `Tool.execute()`: the caller it runs for, lookup in the `Tool`'s source document, the exposure check, input, results and errors
+- `ToolManager.waitForToolsUntil()`: what it throws and in what order, whether a rejected promise passed to it goes unhandled, and the document's pending tool readiness count
 - Calls started from one script before any is awaited (`Op.concurrent`), including aborting an execution's signal, in every order the spec allows
 
 Not covered yet:
@@ -102,7 +105,7 @@ Not covered yet:
 - Events, and the callback's own `signal`
 - Calls from several documents' scripts at once
 - Callbacks that do more than settle or unregister their own tool
-- Navigation and unloading, documents in other traversables, opaque origins, other frame trees
+- Navigation and unloading (so also a tool whose result detaches its document while it is serialized), documents in other traversables, opaque origins, other frame trees
 - What a browser agent sees: observations, "tools ready", and `waitForToolsUntil()`'s timeout
 
 Author-supplied values come from small fixed sets. The header of `Model.lean` lists every simplification.

@@ -4,7 +4,7 @@ You don't need to know Lean to follow `WebMCP/Model.lean` against the spec. Each
 
 | Lean | Roughly, in JavaScript |
 |---|---|
-| `def f (s : State) (t : ModelContextTool) : Outcome := ...` | `function f(s, t) { return ... }`, with types |
+| `def f (s : State) (t : ToolManagerTool) : Outcome := ...` | `function f(s, t) { return ... }`, with types |
 | `structure ToolDef where id : Nat ...` | a plain object type with those fields |
 | `inductive Err where \| typeError \| abort ...` | an enum (each case can carry data) |
 | `.err .abort` | `{kind: "err", error: "AbortError"}` |
