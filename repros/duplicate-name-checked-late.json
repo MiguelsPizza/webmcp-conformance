@@ -1,9 +1,9 @@
 {
-  "spec": "7567116",
+  "spec": "8364133",
   "comment": {
     "shows": "registerTool() adds the tool to the tool map before returning its promise, so a second registerTool() with the same name from the same script rejects with InvalidStateError, ahead of the AbortError its already-aborted signal would give.",
     "spec": [
-      "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-registertool"
+      "https://webmachinelearning.github.io/webmcp/#dom-toolmanager-registertool"
     ],
     "model": "ok  /  all:[\"ok\",\"err:InvalidStateError\"]",
     "observed": {
@@ -28,8 +28,8 @@
               "name": "b",
               "title": null,
               "description": "d",
-              "inputSchema": "absent",
-              "outputSchema": "absent",
+              "inputSchema": "object",
+              "outputSchema": "object",
               "annotations": null,
               "behavior": "echo",
               "signal": null
@@ -39,8 +39,8 @@
               "name": "b",
               "title": null,
               "description": "d",
-              "inputSchema": "absent",
-              "outputSchema": "absent",
+              "inputSchema": "object",
+              "outputSchema": "object",
               "annotations": null,
               "behavior": "echo",
               "signal": 0

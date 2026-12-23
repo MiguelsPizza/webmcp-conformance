@@ -1,9 +1,9 @@
 {
-  "spec": "7567116",
+  "spec": "8364133",
   "comment": {
     "shows": "registerTool() rejects with TypeError when outputSchema can't be serialized to JSON, as it does for inputSchema.",
     "spec": [
-      "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-registertool",
+      "https://webmachinelearning.github.io/webmcp/#dom-toolmanager-registertool",
       "https://webmachinelearning.github.io/webmcp/#serialize-a-tool-schema"
     ],
     "model": "err:TypeError  /  tools:",
@@ -22,7 +22,7 @@
           "name": "a",
           "title": null,
           "description": "d",
-          "inputSchema": "absent",
+          "inputSchema": "object",
           "outputSchema": "unserializable",
           "annotations": null,
           "behavior": "echo",

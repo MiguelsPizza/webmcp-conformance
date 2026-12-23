@@ -25,7 +25,9 @@ def nullable (j : Json) (k : String) : Except String (Option Json) := do
 /-- Parse a schema member's wire value. -/
 def parseSchema : String → Except String Schema
   | "absent" => pure .absent | "object" => pure .object | "viaToJSON" => pure .viaToJSON
-  | "unserializable" => pure .unserializable | "nonObject" => pure .nonObject
+  | "toJSONArray" => pure .toJSONArray | "unserializable" => pure .unserializable
+  | "nonObject" => pure .nonObject | "toJSONNumber" => pure .toJSONNumber
+  | "toJSONNull" => pure .toJSONNull
   | s => throw s!"bad schema {s}"
 
 /-- Parse a behavior's wire value. -/
@@ -37,13 +39,18 @@ def parseBehavior : String → Except String Behavior
   | "returnCyclic" => pure .returnCyclic | "unregisterSelf" => pure .unregisterSelf
   | s => throw s!"bad behavior {s}"
 
-/-- Parse an input's wire value: `obj:<n>`, `fn:<n>`, `omitted`, `toJSONNumber` or `cyclic`. -/
+/-- Parse an input's wire value: `obj:<n>`, `fn:<n>`, `omitted`, `undefined`, `null`,
+    `toJSONNumber`, `toJSONNull`, `toJSONArray` or `cyclic`. -/
 def parseInput (s : String) : Except String Input :=
   match s.splitOn ":" with
   | ["obj", n] => (Input.obj ·) <$> (n.toNat?.elim (throw s!"bad input {s}") pure)
   | ["fn", n] => (Input.withFunction ·) <$> (n.toNat?.elim (throw s!"bad input {s}") pure)
   | ["omitted"] => pure .omitted
+  | ["undefined"] => pure .undefined
+  | ["null"] => pure .null
   | ["toJSONNumber"] => pure .toJSONNumber
+  | ["toJSONNull"] => pure .toJSONNull
+  | ["toJSONArray"] => pure .toJSONArray
   | ["cyclic"] => pure .unserializable
   | _ => throw s!"bad input {s}"
 
@@ -84,15 +91,23 @@ def parseAnnotations (j : Json) : Except String Annotations := do
   pure { readOnly := ← flag "readOnlyHint", untrustedContent := ← flag "untrustedContentHint",
          consequential := ← flag "consequentialHint", debugging := ← flag "debugging" }
 
-/-- Parse the tool members of a register operation. -/
-def parseTool (j : Json) : Except String ModelContextTool := do
+/-- Parse the `naturalLanguageProperties` members of a register operation. -/
+def parseProperties (j : Json) : Except String NaturalLanguageProperties := do
   pure {
-    name := ← (← field j "name").getStr?,
     title := ← (← nullable j "title").mapM (·.getStr?),
     description := ← (← nullable j "description").mapM (·.getStr?),
     inputSchema := ← parseSchema (← (← field j "inputSchema").getStr?),
     outputSchema := ← parseSchema (← (← field j "outputSchema").getStr?),
-    annotations := ← (← nullable j "annotations").mapM parseAnnotations,
+    annotations := ← (← nullable j "annotations").mapM parseAnnotations }
+
+/-- Parse the tool members of a register operation. The members of `naturalLanguageProperties`
+    sit beside `name`; `nlp: false` registers the tool without `naturalLanguageProperties`, and
+    those members are then not read. -/
+def parseTool (j : Json) : Except String ToolManagerTool := do
+  let nlp ← optional j "nlp" true (·.getBool?)
+  pure {
+    name := ← (← field j "name").getStr?,
+    naturalLanguageProperties := ← if nlp then some <$> parseProperties j else pure none,
     behavior := ← parseBehavior (← (← field j "behavior").getStr?) }
 
 /-- Parse an execution signal's wire value: `none`, `live` or `aborted`. -/
@@ -133,8 +148,11 @@ def parseOp (j : Json) : Except String Op := do
   | "abort" => pure (.abort (← (← field j "signal").getNat?))
   | "getTools" => pure (.getTools (← parseOriginArgs j "fromOrigins") (← parseDoc j))
   | "execute" =>
+    -- `doc` is the document whose script makes the call. The spec's caller document is the one
+    -- the `Tool` was created for, so the model doesn't read it.
+    discard (parseDoc j)
     pure (.execute (← (← field j "call").getNat?) (← (← field j "index").getNat?)
-      (← parseInput (← (← field j "input").getStr?)) (← parseDoc j))
+      (← parseInput (← (← field j "input").getStr?)))
   | "waitForToolsUntil" =>
     pure (.waitForToolsUntil (← parseReadinessArg (← (← field j "arg").getStr?)) (← parseDoc j))
   | "concurrent" =>

@@ -1,12 +1,12 @@
 {
-  "spec": "7567116",
+  "spec": "8364133",
   "comment": {
     "shows": "A Tool exposes an absent inputSchema, outputSchema and annotations as null, not undefined.",
     "spec": [
       "https://webmachinelearning.github.io/webmcp/#tool-interface",
       "https://webmachinelearning.github.io/webmcp/#serialize-a-tool-schema"
     ],
-    "model": "ok  /  tools:a||d|null|null|null",
+    "model": "ok  /  tools:a|||null|null|null",
     "observed": {
       "polyfill main (4c01562)": "ok  /  tools:a||d|undefined|undefined|undefined",
       "polyfill PR #25 (63ddbfd)": "ok  /  tools:a||d|null|null|null",
@@ -20,13 +20,9 @@
         {
           "op": "register",
           "name": "a",
-          "title": null,
-          "description": "d",
-          "inputSchema": "absent",
-          "outputSchema": "absent",
-          "annotations": null,
           "behavior": "echo",
-          "signal": null
+          "signal": null,
+          "nlp": false
         },
         {
           "op": "getTools"
@@ -34,7 +30,7 @@
       ],
       "want": [
         "ok",
-        "tools:a||d|null|null|null"
+        "tools:a|||null|null|null"
       ]
     }
   ]

@@ -1,11 +1,11 @@
 {
-  "spec": "7567116",
+  "spec": "8364133",
   "comment": {
     "shows": "Input whose JSON serialization is not an object (here an object whose toJSON() returns 5) makes executeTool() reject with DataError.",
     "spec": [
-      "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-executetool"
+      "https://webmachinelearning.github.io/webmcp/#dom-tool-execute"
     ],
-    "model": "ok  /  tools:a||d|null|null|null  /  err:DataError",
+    "model": "ok  /  tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null  /  err:TypeError",
     "observed": {
       "polyfill main (4c01562)": "ok  /  tools:a||d|undefined|undefined|undefined  /  err:DataError",
       "polyfill PR #25 (63ddbfd)": "ok  /  tools:a||d|null|null|null  /  err:DataError",
@@ -21,8 +21,8 @@
           "name": "a",
           "title": null,
           "description": "d",
-          "inputSchema": "absent",
-          "outputSchema": "absent",
+          "inputSchema": "object",
+          "outputSchema": "object",
           "annotations": null,
           "behavior": "echo",
           "signal": null
@@ -39,8 +39,8 @@
       ],
       "want": [
         "ok",
-        "tools:a||d|null|null|null",
-        "err:DataError"
+        "tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null",
+        "err:TypeError"
       ]
     }
   ]

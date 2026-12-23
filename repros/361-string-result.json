@@ -1,11 +1,11 @@
 {
-  "spec": "7567116",
+  "spec": "8364133",
   "comment": {
     "shows": "A tool resolving with the string \"hi\" gives executeTool() its JSON serialization, \"hi\" with quotes.",
     "spec": [
       "https://webmachinelearning.github.io/webmcp/#invoke-the-execute-callback"
     ],
-    "model": "ok  /  tools:a||d|null|null|null  /  result:\"hi\"",
+    "model": "ok  /  tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null  /  result:\"hi\"",
     "observed": {
       "polyfill main (4c01562)": "ok  /  tools:a||d|undefined|undefined|undefined  /  result:\"hi\"",
       "polyfill PR #25 (63ddbfd)": "ok  /  tools:a||d|null|null|null  /  result:\"hi\"",
@@ -21,8 +21,8 @@
           "name": "a",
           "title": null,
           "description": "d",
-          "inputSchema": "absent",
-          "outputSchema": "absent",
+          "inputSchema": "object",
+          "outputSchema": "object",
           "annotations": null,
           "behavior": "returnText",
           "signal": null
@@ -39,7 +39,7 @@
       ],
       "want": [
         "ok",
-        "tools:a||d|null|null|null",
+        "tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null",
         "result:\"hi\""
       ]
     }

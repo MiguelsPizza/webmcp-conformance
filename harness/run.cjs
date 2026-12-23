@@ -142,7 +142,10 @@ const COMMON_NAMES = ["a", "b", "c"];
 const OTHER_NAMES = ["tool.x", "t-1", "B", "_", "123"];
 const EDGE_NAMES = ["", "has space", "x".repeat(128), "x".repeat(129), "x".repeat(127) + "!",
   "ünï", "é", "Ａ", "ı", "a/b", "a\tb"];
-const SCHEMAS = [[4, "absent"], [3, "object"], [1, "viaToJSON"], [0.4, "unserializable"], [0.3, "nonObject"]];
+// Mostly schemas that register; the rest fail Web IDL conversion (absent, nonObject) or
+// "serialize a tool schema" (unserializable, toJSONNumber, toJSONNull).
+const SCHEMAS = [[5, "object"], [1.5, "viaToJSON"], [0.7, "toJSONArray"], [0.3, "absent"],
+  [0.3, "unserializable"], [0.2, "nonObject"], [0.3, "toJSONNumber"], [0.2, "toJSONNull"]];
 const BEHAVIORS = ["echo", "echo", "keys", "reject", "throwSync", "returnUndefined", "returnText",
   "returnEmpty", "returnNull", "returnNumber", "returnCyclic", "unregisterSelf", "unregisterSelf"];
 const ANNOTATIONS = [[5, null], [1, {}], [1, { readOnlyHint: true }],
@@ -193,8 +196,9 @@ function genTrace(r) {
     const signal = () => SIGNALS_PER_DOC * doc + Math.floor(r() * SIGNALS_PER_DOC);
     const input = () => {
       const n = Math.floor(r() * 10);
-      return choose(r, [[8, `obj:${n}`], [1, "omitted"], [1, `fn:${n}`], [0.6, "toJSONNumber"],
-        [0.6, "cyclic"]]);
+      return choose(r, [[7, `obj:${n}`], [0.8, "omitted"], [0.4, "undefined"], [0.8, `fn:${n}`],
+        [0.6, "toJSONArray"], [0.5, "toJSONNumber"], [0.4, "toJSONNull"], [0.4, "null"],
+        [0.5, "cyclic"]]);
     };
     if (k < 0.3) {
       ops.push({ op: "register", ...genTool(r), signal: r() < 0.5 ? signal() : null,
@@ -249,6 +253,24 @@ function withWaits(ops, r) {
   return out;
 }
 
+// Some tools are registered without naturalLanguageProperties (`nlp: false`), decided from
+// another random stream of their own, so the rest of each trace stays as it was. Such a tool has
+// none of the members that go inside naturalLanguageProperties.
+const NLP_MEMBERS = ["title", "description", "inputSchema", "outputSchema", "annotations"];
+function withShapes(ops, r) {
+  const shape = (t) => {
+    if (r() >= 0.2) return t;
+    const bare = { ...t, nlp: false };
+    for (const k of NLP_MEMBERS) delete bare[k];
+    return bare;
+  };
+  return ops.map((op) => {
+    if (op.op === "register" || op.op === "registerAbortSync") return shape(op);
+    if (op.op !== "concurrent") return op;
+    return { ...op, actions: op.actions.map((a) => (a.act === "register" ? shape(a) : a)) };
+  });
+}
+
 // Execute ops need a Tool that some earlier getTools() returned. The oracle's answers to the
 // earlier operations say how many each getTools() call returned (the fewest, where the spec
 // allows several outcomes; none for one in a `concurrent` operation), so each execute is
@@ -270,9 +292,10 @@ function getToolsCalls(ops, outcomes) {
   });
   return calls;
 }
-// Pick a Tool for a pending execute. The executing document is the one that made the
-// getTools() call or one same-origin with it, which can reach the Tool through the other
-// document's window; in a `concurrent` operation it is that operation's document.
+// Pick a Tool for a pending execute. The document whose script calls its execute() is the one
+// that made the getTools() call or one same-origin with it, which can reach the Tool through the
+// other document's window; in a `concurrent` operation it is that operation's document. The
+// spec's caller document is the one that made the getTools() call either way.
 function pickTool(p, calls, doc) {
   const avail = calls.map((c, i) => [c, i]).filter(([c]) => c.size > 0 &&
     (doc === undefined || DOCS[c.doc].origin === DOCS[doc].origin));
@@ -348,11 +371,12 @@ const ask = async (ops) => {
 async function generate(count, seed) {
   const r = rng(seed);
   const waits = rng(seed ^ 0x2f6b9a1d);
+  const shapes = rng(seed ^ 0x51c3e8b7);
   const traces = [];
   for (let t = 0; t < count; t++) {
     const ops = [];
     let known = [];
-    for (const op of withWaits(genTrace(r), waits)) {
+    for (const op of withShapes(withWaits(genTrace(r), waits), shapes)) {
       if (!needsTool(op)) { ops.push(op); continue; }
       if (known.length !== ops.length) known = await ask(ops);
       const resolved = resolveOne(op, ops, known);
@@ -373,6 +397,7 @@ let topUrl = null;
 // returns its outcome string. State (signals, Tool objects) lives on the document's window.
 function pageRunner(origins, docOrigins) {
   const mc = document.modelContext;
+  const tm = window.toolManager;
   const controllers = new Map();
   const controller = (n) => {
     if (!controllers.has(n)) controllers.set(n, new AbortController());
@@ -384,8 +409,11 @@ function pageRunner(origins, docOrigins) {
   const schemas = {
     object: () => ({ type: "object" }),
     viaToJSON: () => ({ toJSON() { return { type: "string" }; } }),
+    toJSONArray: () => ({ toJSON() { return []; } }),
     unserializable: cyclic,
     nonObject: () => "x",
+    toJSONNumber: () => ({ toJSON() { return 5; } }),
+    toJSONNull: () => ({ toJSON() { return null; } }),
   };
   const behaviors = {
     echo: async (input) => input,
@@ -404,7 +432,11 @@ function pageRunner(origins, docOrigins) {
     if (k === "obj") return [{ n: Number(n) }];
     if (k === "fn") return [{ n: Number(n), f() {} }];
     if (k === "omitted") return [];
+    if (k === "undefined") return [undefined];
+    if (k === "null") return [null];
     if (k === "toJSONNumber") return [{ toJSON() { return 5; } }];
+    if (k === "toJSONNull") return [{ toJSON() { return null; } }];
+    if (k === "toJSONArray") return [{ toJSON() { return [7]; } }];
     return [cyclic()];
   };
   const originArg = (a) => {
@@ -423,11 +455,14 @@ function pageRunner(origins, docOrigins) {
         return input;
       };
     }
-    if (op.title !== null) t.title = op.title;
-    if (op.description !== null) t.description = op.description;
-    if (op.inputSchema !== "absent") t.inputSchema = schemas[op.inputSchema]();
-    if (op.outputSchema !== "absent") t.outputSchema = schemas[op.outputSchema]();
-    if (op.annotations !== null) t.annotations = { ...op.annotations };
+    // `nlp: false` registers the tool without naturalLanguageProperties.
+    if (op.nlp === false) return t;
+    const p = (t.naturalLanguageProperties = {});
+    if (op.title !== null) p.title = op.title;
+    if (op.description !== null) p.description = op.description;
+    if (op.inputSchema !== "absent") p.inputSchema = schemas[op.inputSchema]();
+    if (op.outputSchema !== "absent") p.outputSchema = schemas[op.outputSchema]();
+    if (op.annotations !== null) p.annotations = { ...op.annotations };
     return t;
   };
   const registerOptions = (op, signal) => {
@@ -442,9 +477,14 @@ function pageRunner(origins, docOrigins) {
     walk(window.top);
     return out;
   };
+  // The windows this document can script: its own and the same-origin ones. A Tool belongs to
+  // the realm whose getTools() created it, and so do the promise its execute() returns and the
+  // exception that rejects it, whichever document's script makes the call.
+  const realms = () => windows().filter((w) => { try { return !!w.document; } catch { return false; } });
+  const isA = (v, type) => realms().some((w) => v instanceof w[type]);
   // Only real TypeErrors and DOMExceptions count; anything else is reported as such.
   const errName = (e) =>
-    e instanceof DOMException || e instanceof TypeError ? `err:${e.name}` : `err:non-standard:${e?.name}`;
+    isA(e, "DOMException") || isA(e, "TypeError") ? `err:${e.name}` : `err:non-standard:${e?.name}`;
   const json = (v) => (v === undefined ? "undefined" : JSON.stringify(v));
   const annotations = (a) =>
     a == null ? String(a) : JSON.stringify({ readOnlyHint: a.readOnlyHint,
@@ -468,7 +508,7 @@ function pageRunner(origins, docOrigins) {
   const settle = async (call, onValue) => {
     let p;
     try { p = call(); } catch (e) { return `threw:${errName(e)}`; }
-    if (!(p instanceof Promise)) return "not-a-promise";
+    if (!isA(p, "Promise")) return "not-a-promise";
     let timer;
     const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej("timeout"), 5000); });
     try {
@@ -483,7 +523,7 @@ function pageRunner(origins, docOrigins) {
   const result = (r) => (typeof r === "string" ? `result:${r}` : `result-non-string:${String(r)}`);
   // The Tool, from whichever same-origin document's getTools() call returned it. (If the
   // implementation's getTools() rejected or returned fewer tools than the spec's, this is
-  // undefined and the call fails with a TypeError.)
+  // undefined and calling its execute() throws a TypeError.)
   const handle = (op) => (windows()[op.holder].__webmcpHandles.get(op.call) || [])[op.index];
   const getToolsOptions = (op) =>
     op.fromOrigins === undefined ? [] : [{ fromOrigins: op.fromOrigins.map(originArg) }];
@@ -494,7 +534,7 @@ function pageRunner(origins, docOrigins) {
     const started = op.actions.map((a, i) => {
       if (a.act === "register") {
         const signal = a.signal == null ? null : controller(a.signal).signal;
-        return settle(() => mc.registerTool(tool(a), registerOptions(a, signal)), done);
+        return settle(() => tm.registerTool(tool(a), registerOptions(a, signal)), done);
       } else if (a.act === "abort") {
         controller(a.signal).abort();
         return "ok";
@@ -512,7 +552,7 @@ function pageRunner(origins, docOrigins) {
           options.signal = ac.signal;
         }
         const [input] = inputs(a.input);
-        return settle(() => mc.executeTool(handle(a), input, options), result);
+        return settle(() => handle(a).execute(input, options), result);
       }
       execSignals.get(a.target)?.abort();
       return "ok";
@@ -538,7 +578,7 @@ function pageRunner(origins, docOrigins) {
         pending: () => [new Promise(() => {})],
         value: () => [5],
       }[op.arg]();
-      const v = mc.waitForToolsUntil(...args);
+      const v = tm.waitForToolsUntil(...args);
       out = v === undefined ? "returned" : `returned-value:${String(v)}`;
     } catch (e) {
       out = `threw:${errName(e)}`;
@@ -552,13 +592,13 @@ function pageRunner(origins, docOrigins) {
     if (op.op === "waitForToolsUntil") return waitForToolsUntil(op);
     if (op.op === "register") {
       const signal = op.signal == null ? null : controller(op.signal).signal;
-      return settle(() => mc.registerTool(tool(op), registerOptions(op, signal)), done);
+      return settle(() => tm.registerTool(tool(op), registerOptions(op, signal)), done);
     } else if (op.op === "registerAbortSync") {
       const ac = controller(op.signal);
       // Abort right after the call returns, before anything awaits its promise.
       const call = () => {
         try {
-          return mc.registerTool(tool(op), registerOptions(op, ac.signal));
+          return tm.registerTool(tool(op), registerOptions(op, ac.signal));
         } finally {
           ac.abort();
         }
@@ -573,7 +613,7 @@ function pageRunner(origins, docOrigins) {
         return "tools:" + tools.map((t) => view(t, op.doc !== undefined)).join(";");
       });
     } else {
-      return settle(() => mc.executeTool(handle(op), ...inputs(op.input)), result);
+      return settle(() => handle(op).execute(...inputs(op.input)), result);
     }
   };
 }

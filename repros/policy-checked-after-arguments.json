@@ -1,9 +1,9 @@
 {
-  "spec": "7567116",
+  "spec": "8364133",
   "comment": {
     "shows": "In a document whose iframe doesn't delegate the \"tools\" feature, registerTool() rejects with NotAllowedError, even when an argument is also invalid: the policy check comes right after Web IDL conversion. Here the name has a space; also seen with unserializable schemas (TypeError), bad exposedTo (SecurityError) and aborted signals (AbortError).",
     "spec": [
-      "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-registertool",
+      "https://webmachinelearning.github.io/webmcp/#dom-toolmanager-registertool",
       "https://webmachinelearning.github.io/webmcp/#permissions-policy"
     ],
     "model": "err:NotAllowedError",
@@ -21,8 +21,8 @@
           "name": "has space",
           "title": null,
           "description": "d",
-          "inputSchema": "absent",
-          "outputSchema": "absent",
+          "inputSchema": "object",
+          "outputSchema": "object",
           "annotations": null,
           "behavior": "echo",
           "signal": null,

@@ -1,11 +1,11 @@
 {
-  "spec": "7567116",
+  "spec": "8364133",
   "comment": {
     "shows": "Executing a Tool whose registration was aborted rejects with NotFoundError.",
     "spec": [
-      "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-executetool"
+      "https://webmachinelearning.github.io/webmcp/#dom-tool-execute"
     ],
-    "model": "ok  /  tools:a||d|null|null|null  /  ok  /  err:NotFoundError",
+    "model": "ok  /  tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null  /  ok  /  err:NotFoundError",
     "observed": {
       "polyfill main (4c01562)": "ok  /  tools:a||d|undefined|undefined|undefined  /  ok  /  err:NotFoundError",
       "polyfill PR #25 (63ddbfd)": "ok  /  tools:a||d|null|null|null  /  ok  /  err:NotFoundError",
@@ -21,8 +21,8 @@
           "name": "a",
           "title": null,
           "description": "d",
-          "inputSchema": "absent",
-          "outputSchema": "absent",
+          "inputSchema": "object",
+          "outputSchema": "object",
           "annotations": null,
           "behavior": "echo",
           "signal": 0
@@ -43,7 +43,7 @@
       ],
       "want": [
         "ok",
-        "tools:a||d|null|null|null",
+        "tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null",
         "ok",
         "err:NotFoundError"
       ]
