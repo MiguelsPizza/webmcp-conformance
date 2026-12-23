@@ -16,7 +16,7 @@
     {
       "id": "polyfill-policy-checked-after-arguments",
       "description": "In a document not allowed to use the \"tools\" feature, registerTool() with an invalid name, description, schema or exposedTo, or an aborted signal, rejects with that argument's error. The spec checks the permissions policy right after Web IDL conversion and rejects with NotAllowedError. Seen in main and in #25.",
-      "spec": "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-registertool",
+      "spec": "https://webmachinelearning.github.io/webmcp/#dom-toolmanager-registertool",
       "status": "implementation-bug",
       "repro": "repros/policy-checked-after-arguments.json",
       "match": { "op": ["register", "registerAbortSync"], "where": { "doc": 4 },
@@ -25,7 +25,7 @@
     {
       "id": "polyfill-duplicate-name-checked-late",
       "description": "Two registerTool() calls with the same name from one script: the spec adds the first tool to the tool map synchronously, so the second rejects with InvalidStateError before its signal or schemas are looked at. The polyfill finds the duplicate only later, so the second rejects with AbortError (its signal is already aborted) or TypeError (its inputSchema can't be serialized) instead. Awaiting each call hides it. Seen in main and in #25.",
-      "spec": "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-registertool",
+      "spec": "https://webmachinelearning.github.io/webmcp/#dom-toolmanager-registertool",
       "status": "implementation-bug",
       "repro": "repros/duplicate-name-checked-late.json",
       "match": { "op": "register", "where": { "concurrent": true },
@@ -33,8 +33,8 @@
     },
     {
       "id": "polyfill-cancel-skips-callback",
-      "description": "Aborting executeTool()'s signal right after the call stops the tool's callback from running. The spec rejects the promise with AbortError, but nothing stops the queued tool execute steps, so the callback still runs, as it does in Chromium 157. It shows only through what the callback does: an unregisterSelf tool stays registered, so later calls differ. Possibly the spec doesn't mean the callback to run. Seen in main and in #25.",
-      "spec": "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-executetool",
+      "description": "Aborting the signal passed to a Tool's execute() right after the call stops the tool's callback from running. The spec rejects the promise with AbortError, but nothing stops the queued tool execute steps, so the callback still runs, as it does in Chromium 157. It shows only through what the callback does: an unregisterSelf tool stays registered, so later calls differ. Possibly the spec doesn't mean the callback to run. TESTING.md in the polyfill lists this. Seen from main through 0.2.2.",
+      "spec": "https://webmachinelearning.github.io/webmcp/#dom-tool-execute",
       "status": "possible-spec-issue",
       "stop": true,
       "repro": "repros/cancel-skips-callback.json",
@@ -43,8 +43,8 @@
     },
     {
       "id": "polyfill-waitForToolsUntil-cross-origin-policy",
-      "description": "In a cross-origin iframe that isn't allowed to use \"tools\", waitForToolsUntil() returns instead of throwing NotAllowedError. The method is synchronous, and the polyfill only learns a cross-origin frame's policy by messaging its parent, so it throws only when native policy introspection or a same-origin ancestor's allow attribute says no. TESTING.md in the polyfill lists this. Seen in 0.2.1 (#30) and #31.",
-      "spec": "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-waitfortoolsuntil",
+      "description": "In a cross-origin iframe that isn't allowed to use \"tools\", waitForToolsUntil() returns instead of throwing NotAllowedError. The method is synchronous, and the polyfill only learns a cross-origin frame's policy by messaging its parent, so it throws only when native policy introspection or a same-origin ancestor's allow attribute says no. TESTING.md in the polyfill lists this. Seen from 0.2.1 (#30) through 0.2.2.",
+      "spec": "https://webmachinelearning.github.io/webmcp/#dom-toolmanager-waitfortoolsuntil",
       "status": "implementation-bug",
       "repro": "repros/waitForToolsUntil-cross-origin-policy.json",
       "match": { "op": "waitForToolsUntil", "where": { "doc": 4 },
