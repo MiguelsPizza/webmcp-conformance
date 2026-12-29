@@ -36,7 +36,8 @@ def parseBehavior : String → Except String Behavior
   | "throwSync" => pure .throwSync | "returnUndefined" => pure .returnUndefined
   | "returnText" => pure .returnText | "returnEmpty" => pure .returnEmpty
   | "returnNull" => pure .returnNull | "returnNumber" => pure .returnNumber
-  | "returnCyclic" => pure .returnCyclic | "unregisterSelf" => pure .unregisterSelf
+  | "returnCyclic" => pure .returnCyclic | "returnFunction" => pure .returnFunction
+  | "unregisterSelf" => pure .unregisterSelf
   | s => throw s!"bad behavior {s}"
 
 /-- Parse an input's wire value: `obj:<n>`, `fn:<n>`, `omitted`, `undefined`, `null`,
@@ -51,7 +52,7 @@ def parseInput (s : String) : Except String Input :=
   | ["toJSONNumber"] => pure .toJSONNumber
   | ["toJSONNull"] => pure .toJSONNull
   | ["toJSONArray"] => pure .toJSONArray
-  | ["cyclic"] => pure .unserializable
+  | ["cyclic"] => pure .cyclic
   | _ => throw s!"bad input {s}"
 
 /-- A member that may be absent, read with `f` when present. -/
@@ -61,17 +62,20 @@ def optional {α : Type} (j : Json) (k : String) (dflt : α) (f : Json → Excep
   | .ok v => f v
   | .error _ => pure dflt
 
-/-- Parse an origin argument's wire value: `origin:<n>`, `path:<n>`, `invalid` or `insecure`. -/
+/-- Parse an origin argument's wire value: `origin:<n>`, `path:<n>`, `invalid`, `insecure` or
+    `star`. -/
 def parseOriginArg (s : String) : Except String OriginArg :=
   match s.splitOn ":" with
   | ["origin", n] => (OriginArg.origin ·) <$> (n.toNat?.elim (throw s!"bad origin {s}") pure)
   | ["path", n] => (OriginArg.withPath ·) <$> (n.toNat?.elim (throw s!"bad origin {s}") pure)
   | ["invalid"] => pure .invalid
   | ["insecure"] => pure .insecure
+  | ["star"] => pure .star
   | _ => throw s!"bad origin {s}"
 
-/-- Parse an optional list of origin arguments (`exposedTo`, `fromOrigins`); absent is empty,
-    which the spec treats the same way. -/
+/-- Parse an optional list of origin arguments (`exposedToOrigins`,
+    `composedUnderAncestorOrigins`, `fromOrigins`); absent is empty, which the spec treats the
+    same way. -/
 def parseOriginArgs (j : Json) (k : String) : Except String (List OriginArg) :=
   optional j k [] fun v => do
     (← v.getArr?).toList.mapM fun e => do parseOriginArg (← e.getStr?)
@@ -82,14 +86,30 @@ def parseDoc (j : Json) : Except String Nat :=
     let d ← v.getNat?
     if d < harnessDocs.length then pure d else throw s!"bad doc {d}"
 
-/-- Parse an annotations dictionary; omitted members take their IDL default, false. -/
+/-- Parse the `exposedToOrigins` and `composedUnderAncestorOrigins` members of a register
+    operation. -/
+def parseExposure (j : Json) : Except String Exposure := do
+  pure { exposedToOrigins := ← parseOriginArgs j "exposedToOrigins",
+         composedUnderAncestorOrigins := ← parseOriginArgs j "composedUnderAncestorOrigins" }
+
+/-- Parse the optional `signal` member; absent and null both mean no signal. -/
+def parseSignal (j : Json) : Except String (Option Nat) :=
+  optional j "signal" none fun v => if v.isNull then pure none else some <$> v.getNat?
+
+/-- Parse the `target` of a `ToolSource`: a document of the frame tree, or the number of
+    documents, which stands for a window whose browsing context was discarded. -/
+def parseTarget (j : Json) : Except String Nat := do
+  let d ← (← field j "target").getNat?
+  if d ≤ harnessDocs.length then pure d else throw s!"bad target {d}"
+
+/-- Parse an annotations dictionary; an omitted hint takes its IDL default, `"unknown"`. -/
 def parseAnnotations (j : Json) : Except String Annotations := do
-  let flag (k : String) : Except String Bool :=
+  let hint (k : String) : Except String String :=
     match j.getObjVal? k with
-    | .ok v => v.getBool?
-    | .error _ => pure false
-  pure { readOnly := ← flag "readOnlyHint", untrustedContent := ← flag "untrustedContentHint",
-         consequential := ← flag "consequentialHint", debugging := ← flag "debugging" }
+    | .ok v => v.getStr?
+    | .error _ => pure "unknown"
+  pure { effect := ← hint "effectHint", outputTrust := ← hint "outputTrustHint",
+         audience := ← hint "audienceHint" }
 
 /-- Parse the `naturalLanguageProperties` members of a register operation. -/
 def parseProperties (j : Json) : Except String NaturalLanguageProperties := do
@@ -126,9 +146,10 @@ def parseAction (j : Json) : Except String Action := do
   match ← (← field j "act").getStr? with
   | "register" =>
     pure (.register (← parseTool j) (← (← nullable j "signal").mapM (·.getNat?))
-      (← parseOriginArgs j "exposedTo"))
+      (← parseExposure j))
   | "abort" => pure (.abort (← (← field j "signal").getNat?))
-  | "getTools" => pure (.getTools (← parseOriginArgs j "fromOrigins"))
+  | "toolSource" =>
+    pure (.toolSource (← parseTarget j) (← parseOriginArgs j "fromOrigins") (← parseSignal j))
   | "execute" =>
     pure (.execute (← (← field j "call").getNat?) (← (← field j "index").getNat?)
       (← parseInput (← (← field j "input").getStr?))
@@ -141,12 +162,15 @@ def parseOp (j : Json) : Except String Op := do
   match ← (← field j "op").getStr? with
   | "register" =>
     pure (.register (← parseTool j) (← (← nullable j "signal").mapM (·.getNat?))
-      (← parseOriginArgs j "exposedTo") (← parseDoc j))
+      (← parseExposure j) (← parseDoc j))
   | "registerAbortSync" =>
     pure (.registerAbortSync (← parseTool j) (← (← field j "signal").getNat?)
-      (← parseOriginArgs j "exposedTo") (← parseDoc j))
+      (← parseExposure j) (← parseDoc j))
   | "abort" => pure (.abort (← (← field j "signal").getNat?))
-  | "getTools" => pure (.getTools (← parseOriginArgs j "fromOrigins") (← parseDoc j))
+  | "toolSource" =>
+    pure (.toolSource (← parseTarget j) (← parseOriginArgs j "fromOrigins") (← parseSignal j)
+      (← parseDoc j))
+  | "readTools" => pure (.readTools (← (← field j "source").getNat?))
   | "execute" =>
     -- `doc` is the document whose script makes the call. The spec's caller document is the one
     -- the `Tool` was created for, so the model doesn't read it.

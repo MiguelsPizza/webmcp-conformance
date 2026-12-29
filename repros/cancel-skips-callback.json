@@ -1,15 +1,13 @@
 {
-  "spec": "8364133",
+  "spec": "33c77fa",
   "comment": {
-    "shows": "Aborting executeTool()'s signal right after the call rejects its promise with AbortError, but the queued tool execute steps still run the callback. This callback unregisters its own tool, so the last getTools() is empty. Possibly the spec doesn't mean the callback to run.",
+    "shows": "Aborting the signal passed to execute() right after the call rejects its promise with AbortError, but the queued tool execute steps still run the callback. This callback unregisters its own tool, so the ToolSource made afterwards lists nothing.",
     "spec": [
       "https://webmachinelearning.github.io/webmcp/#dom-tool-execute"
     ],
     "model": "ok  /  tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null  /  all:[\"err:AbortError\",\"ok\"]  /  tools:",
     "observed": {
-      "polyfill main (4c01562)": "ok  /  tools:a||d|undefined|undefined|undefined@undefined  /  all:[\"err:AbortError\",\"ok\"]  /  tools:a||d|undefined|undefined|undefined@undefined",
-      "polyfill PR #25 (63ddbfd)": "ok  /  tools:a||d|null|null|null  /  all:[\"err:AbortError\",\"ok\"]  /  tools:a||d|null|null|null",
-      "Chromium 157.0.8103.78 (Playwright 1.63.0 bundled)": "ok  /  tools:a||d|undefined|undefined|undefined@undefined  /  all:[\"err:AbortError\",\"ok\"]  /  tools:"
+      "polyfill 0.2.2 updated to spec 33c77fa (fc01be6)": "ok  /  tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null  /  all:[\"err:AbortError\",\"ok\"]  /  tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null"
     }
   },
   "traces": [
@@ -27,7 +25,10 @@
           "signal": 0
         },
         {
-          "op": "getTools",
+          "op": "toolSource",
+          "target": 0,
+          "fromOrigins": [],
+          "signal": null,
           "doc": 0
         },
         {
@@ -48,7 +49,10 @@
           ]
         },
         {
-          "op": "getTools",
+          "op": "toolSource",
+          "target": 0,
+          "fromOrigins": [],
+          "signal": null,
           "doc": 0
         }
       ],

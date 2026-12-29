@@ -1,16 +1,13 @@
 {
-  "spec": "8364133",
+  "spec": "33c77fa",
   "comment": {
-    "shows": "A tool resolving with the string \"hi\" gives executeTool() its JSON serialization, \"hi\" with quotes.",
+    "shows": "A tool that has naturalLanguageProperties and resolves with the string \"hi\" gives execute() that string: the result is what the callback returned after a round trip through JSON.",
     "spec": [
       "https://webmachinelearning.github.io/webmcp/#invoke-the-execute-callback"
     ],
     "model": "ok  /  tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null  /  result:\"hi\"",
     "observed": {
-      "polyfill main (4c01562)": "ok  /  tools:a||d|undefined|undefined|undefined  /  result:\"hi\"",
-      "polyfill PR #25 (63ddbfd)": "ok  /  tools:a||d|null|null|null  /  result:\"hi\"",
-      "Chromium 157.0.8103.78 (Playwright 1.63.0 bundled)": "ok  /  tools:a||d|undefined|undefined|undefined  /  result:hi",
-      "Chrome Canary 160.0.8177.0": "last call gives result:hi (from the hand run in RESULTS.md, not rerun here)"
+      "polyfill 0.2.2 updated to spec 33c77fa (fc01be6)": "agrees with the model"
     }
   },
   "traces": [
@@ -28,7 +25,11 @@
           "signal": null
         },
         {
-          "op": "getTools"
+          "op": "toolSource",
+          "target": 0,
+          "fromOrigins": [],
+          "signal": null,
+          "doc": 0
         },
         {
           "op": "execute",

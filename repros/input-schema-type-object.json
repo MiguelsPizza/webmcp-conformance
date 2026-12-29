@@ -1,0 +1,42 @@
+{
+  "spec": "33c77fa",
+  "comment": {
+    "shows": "registerTool() accepts any inputSchema that serializes to a JSON object or array, here one whose toJSON() returns []. The draft doesn't ask for \"type\": \"object\" at its root.",
+    "spec": [
+      "https://webmachinelearning.github.io/webmcp/#serialize-a-tool-schema",
+      "https://webmachinelearning.github.io/webmcp/#dom-toolmanager-registertool"
+    ],
+    "model": "ok  /  tools:a||d|[]|{\"type\":\"object\"}|null",
+    "observed": {
+      "polyfill 0.2.2 updated to spec 33c77fa (fc01be6)": "err:TypeError (the tool isn't registered)"
+    }
+  },
+  "traces": [
+    {
+      "ops": [
+        {
+          "op": "register",
+          "name": "a",
+          "title": null,
+          "description": "d",
+          "inputSchema": "toJSONArray",
+          "outputSchema": "object",
+          "annotations": null,
+          "behavior": "echo",
+          "signal": null
+        },
+        {
+          "op": "toolSource",
+          "target": 0,
+          "fromOrigins": [],
+          "signal": null,
+          "doc": 0
+        }
+      ],
+      "want": [
+        "ok",
+        "tools:a||d|[]|{\"type\":\"object\"}|null"
+      ]
+    }
+  ]
+}

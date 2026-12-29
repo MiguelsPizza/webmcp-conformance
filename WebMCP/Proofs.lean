@@ -4,10 +4,10 @@ import WebMCP.Model
 # Properties of the model
 
 Each theorem holds for every state, or every state satisfying `Invariant` (so every reachable
-one). Three of them discharge an `Assert` step of the spec, showing it can never fail, which is
-what the spec's notes argue in prose: `execute_assert_name` (in `Tool.execute()`),
-`unregister_assert_exists` (in "unregister a tool") and `registerTool_assert_signal` (in
-`registerTool()`).
+one). Three of them discharge `Assert` steps of the spec, showing they can never fail, which is
+what the spec's notes argue in prose: `execute_assert_name` (in `Tool.execute()`, and the
+`Assert` on its input in "invoke the execute callback"), `unregister_assert_exists` (in
+"unregister a tool") and `registerTool_assert_signal` (in `registerTool()`).
 -/
 namespace WebMCP
 
@@ -27,8 +27,6 @@ structure Invariant (s : State) : Prop where
     ∀ ts ∈ s.toolObjects, ∀ o ∈ ts, ∀ d ∈ s.tools, d.id = o.id → d.name = o.name ∧ d.doc = o.source
   /-- A `Tool` object's origin is its source document's origin. -/
   toolObjects_origin : ∀ ts ∈ s.toolObjects, ∀ o ∈ ts, o.origin = docOrigin s o.source
-  /-- Every tool is registered in a document allowed to use "tools". -/
-  tools_allowed : ∀ d ∈ s.tools, docAllowed s d.doc = true
   /-- Every registered tool has a valid name. -/
   names_valid : ∀ d ∈ s.tools, validName d.name = true
   /-- Every registered tool that has natural language properties has a non-empty description. -/
@@ -39,12 +37,15 @@ structure Invariant (s : State) : Prop where
       registered with that signal. -/
   abortSteps_target : ∀ p ∈ s.abortSteps, p.1 ∉ s.aborted →
     ∃ d ∈ s.tools, d.id = p.2 ∧ d.signal = some p.1
-  /-- Every `Tool` object was created for a document allowed to use "tools". -/
-  toolObjects_realm : ∀ ts ∈ s.toolObjects, ∀ o ∈ ts, docAllowed s o.realm = true
   /-- The registration a `Tool` object's tool id identifies is exposed to the origin of the
       document the `Tool` was created for. -/
   toolObjects_exposed : ∀ ts ∈ s.toolObjects, ∀ o ∈ ts, ∀ d ∈ s.tools, d.id = o.id →
     toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s o.realm) = true
+  /-- A `Tool` object's "has natural language properties" says whether the registration its tool
+      id identifies has them. -/
+  toolObjects_nlp : ∀ ts ∈ s.toolObjects, ∀ o ∈ ts, ∀ d ∈ s.tools, d.id = o.id →
+    o.nlp = d.properties.isSome
+
 
 theorem invariant_init : Invariant {} := by
   constructor <;> simp
@@ -64,13 +65,14 @@ theorem propertiesChecks_eq_none {p : NaturalLanguageProperties} :
     `naturalLanguageProperties` only when it is given. Adding a check to `registerToolChecks`
     means adding its condition here; the proof itself needn't change. -/
 theorem registerToolChecks_eq_none {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} :
+    {exp : Exposure} {doc : Nat} :
     registerToolChecks s t sig exp doc = none ↔
-      converts t = true ∧ docAllowed s doc = true ∧ hasName s doc t.name = false ∧
+      converts t = true ∧ hasName s doc t.name = false ∧
       validName t.name = true ∧
       (∀ p, t.naturalLanguageProperties = some p → propertiesChecks p = none) ∧
       (∀ g, sig = some g → g ∉ s.aborted) ∧
-      (parseOrigins exp).isNone = false := by
+      (parseOrigins exp.exposedToOrigins).isNone = false ∧
+      (parseComposition exp.composedUnderAncestorOrigins).isNone = false := by
   unfold registerToolChecks
   cases hp : t.naturalLanguageProperties with
   | none => cases sig <;> simp only [Option.bind_none] <;> grind (splits := 24)
@@ -78,19 +80,20 @@ theorem registerToolChecks_eq_none {s : State} {t : ToolManagerTool} {sig : Opti
     simp only [Option.bind_some]
     cases hpc : propertiesChecks p <;> cases sig <;> grind (splits := 24)
 
+
 theorem registerTool_ok_iff {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} :
+    {exp : Exposure} {doc : Nat} :
     (registerTool s t sig exp doc).2 = .ok ↔ registerToolChecks s t sig exp doc = none := by
   unfold registerTool
   cases registerToolChecks s t sig exp doc <;> simp
 
 theorem registerTool_of_checks {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} (hc : registerToolChecks s t sig exp doc = none) :
+    {exp : Exposure} {doc : Nat} (hc : registerToolChecks s t sig exp doc = none) :
     registerTool s t sig exp doc = (addTool s t sig exp doc, .ok) := by
   simp [registerTool, hc]
 
 theorem registerTool_of_checks_some {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} {e : Err}
+    {exp : Exposure} {doc : Nat} {e : Err}
     (hc : registerToolChecks s t sig exp doc = some e) :
     registerTool s t sig exp doc = (s, .err e) := by
   simp [registerTool, hc]
@@ -98,15 +101,15 @@ theorem registerTool_of_checks_some {s : State} {t : ToolManagerTool} {sig : Opt
 /-- A tool that passes the checks with `naturalLanguageProperties` stores them, with the
     description that was passed in, and it is not empty. -/
 theorem newTool_description {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} (hc : registerToolChecks s t sig exp doc = none)
+    {exp : Exposure} {doc : Nat} (hc : registerToolChecks s t sig exp doc = none)
     {p : NaturalLanguageProperties} (hp : t.naturalLanguageProperties = some p) :
     (newTool s t sig exp doc).properties = some p.stored ∧
       some p.stored.description = p.description ∧ p.stored.description ≠ "" := by
-  obtain ⟨hconv, -, -, -, hprops, -⟩ := registerToolChecks_eq_none.mp hc
+  obtain ⟨hconv, -, -, hprops, -⟩ := registerToolChecks_eq_none.mp hc
   have hdesc := (propertiesChecks_eq_none.mp (hprops p hp)).1
   simp only [converts, hp, Option.map_some, Option.getD_some,
     NaturalLanguageProperties.converts, Bool.and_eq_true] at hconv
-  obtain ⟨dsc, hdsc⟩ := Option.isSome_iff_exists.mp hconv.1.1
+  obtain ⟨dsc, hdsc⟩ := Option.isSome_iff_exists.mp hconv.1.1.1
   refine ⟨by simp [newTool, hp], by simp [NaturalLanguageProperties.stored, hdsc], ?_⟩
   simp only [NaturalLanguageProperties.stored, hdsc, Option.getD_some]
   intro h
@@ -114,17 +117,17 @@ theorem newTool_description {s : State} {t : ToolManagerTool} {sig : Option Nat}
 
 /-- A tool registered without `naturalLanguageProperties` stores none. -/
 theorem newTool_properties_none {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} (hp : t.naturalLanguageProperties = none) :
+    {exp : Exposure} {doc : Nat} (hp : t.naturalLanguageProperties = none) :
     (newTool s t sig exp doc).properties = none := by
   simp [newTool, hp]
 
 theorem mem_addTool {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} {d : ToolDef} :
+    {exp : Exposure} {doc : Nat} {d : ToolDef} :
     d ∈ (addTool s t sig exp doc).tools ↔ d ∈ s.tools ∨ d = newTool s t sig exp doc := by
   simp [addTool]
 
 theorem mem_addTool_abortSteps {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} {p : Nat × Nat} :
+    {exp : Exposure} {doc : Nat} {p : Nat × Nat} :
     p ∈ (addTool s t sig exp doc).abortSteps ↔
       p ∈ s.abortSteps ∨ (some p.1 = sig ∧ p.2 = s.nextId) := by
   cases sig <;> cases p <;> simp [addTool, eq_comm]
@@ -146,31 +149,32 @@ theorem mem_filter_signal {l : List ToolDef} {sig : Nat} {d : ToolDef} :
 theorem mem_sortTools {l : List ToolDef} {d : ToolDef} : d ∈ sortTools l ↔ d ∈ l :=
   (List.mergeSort_perm _ _).mem_iff
 
-/-- A document that is allowed to use "tools" is in the frame tree. -/
-theorem lt_of_docAllowed {s : State} {doc : Nat} (h : docAllowed s doc = true) :
-    doc < s.docs.length := by
-  unfold docAllowed at h
-  cases hd : s.docs[doc]? with
-  | none => simp [hd] at h
-  | some _ => exact (List.getElem?_eq_some_iff.mp hd).1
+/-- What `discover` finds: the target document's registered tools that are exposed to the
+    observer's origin, when the target is requested. -/
+theorem mem_discover {s : State} {c : Nat} {fo : List Origin} {target : Nat} {d : ToolDef} :
+    d ∈ discover s c fo target ↔ d ∈ s.tools ∧ d.doc = target ∧
+      requested s c fo target = true ∧
+      toolIsExposed (docOrigin s target) d.exposedOrigins (docOrigin s c) = true := by
+  unfold discover
+  split
+  · rename_i hr
+    simp only [List.mem_filter, Bool.and_eq_true, beq_iff_eq, hr, true_and]
+  · rename_i hr
+    simp [hr]
 
-/-- What `discover` finds: registered tools in requested documents that are exposed to the
-    caller's origin. -/
-theorem mem_discover {s : State} {c : Nat} {fo : List Origin} {d : ToolDef} :
-    d ∈ discover s c fo ↔ d ∈ s.tools ∧ d.doc < s.docs.length ∧
-      requested s c fo d.doc = true ∧
-      toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s c) = true := by
-  simp only [discover, List.mem_flatMap, List.mem_range]
-  constructor
-  · rintro ⟨i, hi, hd⟩
-    split at hd
-    · simp only [List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hd
-      obtain ⟨hd, rfl, hx⟩ := hd
-      exact ⟨hd, hi, by assumption, hx⟩
-    · simp at hd
-  · rintro ⟨hd, hi, hr, hx⟩
-    refine ⟨d.doc, hi, ?_⟩
-    simp [hr, hd, hx]
+/-- What is behind a `ToolSource`'s `tools`: it is observing, and each is a registered tool of
+    its target document, which is requested, exposed to the observer's origin. -/
+theorem mem_definitions {s : State} {src : Source} {d : ToolDef} :
+    d ∈ src.definitions s ↔ src.observing s = true ∧ d ∈ s.tools ∧ d.doc = src.target ∧
+      requested s src.observer src.fromOrigins src.target = true ∧
+      toolIsExposed (docOrigin s src.target) d.exposedOrigins (docOrigin s src.observer) = true := by
+  unfold Source.definitions
+  split
+  · rename_i ho
+    simp [ho, mem_sortTools, mem_discover]
+  · rename_i ho
+    simp [ho]
+
 
 /-! ### The invariant -/
 
@@ -181,9 +185,9 @@ theorem hasName_false {s : State} {doc : Nat} {n : String} (h : hasName s doc n 
   simp [hdoc, heq] at this
 
 theorem addTool_invariant {s : State} (h : Invariant s) {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} (hc : registerToolChecks s t sig exp doc = none) :
+    {exp : Exposure} {doc : Nat} (hc : registerToolChecks s t sig exp doc = none) :
     Invariant (addTool s t sig exp doc) := by
-  obtain ⟨-, hallowed, hdup, hname, -, hsig, -⟩ := registerToolChecks_eq_none.mp hc
+  obtain ⟨-, hdup, hname, -, hsig, -⟩ := registerToolChecks_eq_none.mp hc
   have hfresh := hasName_false hdup
   -- The new tool's id is fresh: no tool or `Tool` object holds it yet.
   have hnew_id : ∀ d ∈ s.tools, d.id ≠ s.nextId :=
@@ -214,10 +218,6 @@ theorem addTool_invariant {s : State} (h : Invariant s) {t : ToolManagerTool} {s
   · exact h.toolObjects_origin
   · intro d hd
     rcases mem_addTool.mp hd with hd | rfl
-    · exact h.tools_allowed d hd
-    · exact hallowed
-  · intro d hd
-    rcases mem_addTool.mp hd with hd | rfl
     · exact h.names_valid d hd
     · exact hname
   · intro d hd p hp
@@ -239,14 +239,18 @@ theorem addTool_invariant {s : State} (h : Invariant s) {t : ToolManagerTool} {s
     · obtain ⟨d, hd, hdp⟩ := h.abortSteps_target p hp hpa
       exact ⟨d, mem_addTool.mpr (.inl hd), hdp⟩
     · exact ⟨newTool s t sig exp doc, mem_addTool.mpr (.inr rfl), hid.symm, hg.symm⟩
-  · exact h.toolObjects_realm
   · intro ts hts o ho d hd heq
     rcases mem_addTool.mp hd with hd | rfl
     · exact h.toolObjects_exposed ts hts o ho d hd heq
     · exact absurd heq.symm (Nat.ne_of_lt (h.toolObjects_issued ts hts o ho))
+  · intro ts hts o ho d hd heq
+    rcases mem_addTool.mp hd with hd | rfl
+    · exact h.toolObjects_nlp ts hts o ho d hd heq
+    · exact absurd heq.symm (Nat.ne_of_lt (h.toolObjects_issued ts hts o ho))
+
 
 theorem registerTool_invariant {s : State} (h : Invariant s) (t : ToolManagerTool)
-    (sig : Option Nat) (exp : List OriginArg) (doc : Nat) :
+    (sig : Option Nat) (exp : Exposure) (doc : Nat) :
     Invariant (registerTool s t sig exp doc).1 := by
   cases hc : registerToolChecks s t sig exp doc with
   | some e => rw [registerTool_of_checks_some hc]; exact h
@@ -266,7 +270,6 @@ theorem unregisterBySignal_invariant {s : State} (h : Invariant s) (sig : Nat) :
   · exact h.toolObjects_issued
   · intro ts hts o ho d hd heq; exact h.toolObjects_named ts hts o ho d (mem hd) heq
   · exact h.toolObjects_origin
-  · intro d hd; exact h.tools_allowed d (mem hd)
   · intro d hd; exact h.names_valid d (mem hd)
   · intro d hd; exact h.descriptions d (mem hd)
   · intro d hd g hg hga
@@ -279,100 +282,15 @@ theorem unregisterBySignal_invariant {s : State} (h : Invariant s) (sig : Nat) :
     refine ⟨d, mem_filter_signal.mpr ⟨hd, ?_⟩, hid, hsig⟩
     rw [hsig]
     exact fun heq => hpa.1 (Option.some.inj heq)
-  · exact h.toolObjects_realm
   · intro ts hts o ho d hd heq; exact h.toolObjects_exposed ts hts o ho d (mem hd) heq
+  · intro ts hts o ho d hd heq; exact h.toolObjects_nlp ts hts o ho d (mem hd) heq
 
-/-- The state after a `getTools()` that fulfills: the new `Tool` objects are appended. -/
-theorem getTools_state {s : State} {fromOrigins : List OriginArg} {c : Nat} :
-    (getTools s fromOrigins c).1 = { s with toolObjects := s.toolObjects ++ [[]] } ∨
-    ∃ fo, parseOrigins fromOrigins = some fo ∧ docAllowed s c = true ∧
-      (getTools s fromOrigins c).1 =
-        { s with toolObjects :=
-            s.toolObjects ++ [(sortTools (discover s c fo)).map (ToolDef.object s c)] } := by
-  unfold getTools
-  split
-  · exact .inl rfl
-  · rename_i ha
-    split
-    · exact .inl rfl
-    · exact .inr ⟨_, by assumption, by simpa using ha, rfl⟩
+/-- The invariant doesn't mention the `ToolSource`s. -/
+theorem invariant_sources {s : State} (h : Invariant s) (l : List (Option Source)) :
+    Invariant { s with sources := l } := by
+  cases h
+  constructor <;> assumption
 
-theorem getTools_invariant {s : State} (h : Invariant s) (fromOrigins : List OriginArg)
-    (c : Nat) : Invariant (getTools s fromOrigins c).1 := by
-  rcases getTools_state (s := s) (fromOrigins := fromOrigins) (c := c) with hs | ⟨fo, -, hc, hs⟩
-  · rw [hs]
-    constructor <;> simp only [List.mem_append, List.mem_singleton]
-    all_goals first
-      | exact h.names_unique | exact h.id_determines | exact h.ids_issued | exact h.tools_allowed
-      | exact h.names_valid | exact h.descriptions | exact h.signals_live
-      | exact h.abortSteps_target
-      | (intro ts hts o ho; rcases hts with hts | rfl
-         · first
-           | exact h.toolObjects_issued ts hts o ho
-           | exact h.toolObjects_origin ts hts o ho
-           | exact h.toolObjects_realm ts hts o ho
-         · simp at ho)
-      | (intro ts hts o ho d hd heq; rcases hts with hts | rfl
-         · first
-           | exact h.toolObjects_named ts hts o ho d hd heq
-           | exact h.toolObjects_exposed ts hts o ho d hd heq
-         · simp at ho)
-  rw [hs]
-  have hmem : ∀ o ∈ (sortTools (discover s c fo)).map (ToolDef.object s c),
-      ∃ d ∈ s.tools, o = d.object s c := by
-    intro o ho
-    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp ho
-    exact ⟨d, (mem_discover.mp (mem_sortTools.mp hd)).1, rfl⟩
-  have hexp : ∀ o ∈ (sortTools (discover s c fo)).map (ToolDef.object s c),
-      ∃ d ∈ s.tools, o = d.object s c ∧
-        toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s c) = true := by
-    intro o ho
-    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp ho
-    obtain ⟨hd, -, -, hx⟩ := mem_discover.mp (mem_sortTools.mp hd)
-    exact ⟨d, hd, rfl, hx⟩
-  constructor
-  · exact h.names_unique
-  · exact h.id_determines
-  · exact h.ids_issued
-  · simp only [List.mem_append, List.mem_singleton]
-    intro ts hts o ho
-    rcases hts with hts | rfl
-    · exact h.toolObjects_issued ts hts o ho
-    · obtain ⟨d, hd, rfl⟩ := hmem o ho
-      exact h.ids_issued d hd
-  · simp only [List.mem_append, List.mem_singleton]
-    intro ts hts o ho d hd heq
-    rcases hts with hts | rfl
-    · exact h.toolObjects_named ts hts o ho d hd heq
-    · obtain ⟨d0, hd0, rfl⟩ := hmem o ho
-      have := h.id_determines d hd d0 hd0 heq
-      subst this
-      exact ⟨rfl, rfl⟩
-  · simp only [List.mem_append, List.mem_singleton]
-    intro ts hts o ho
-    rcases hts with hts | rfl
-    · exact h.toolObjects_origin ts hts o ho
-    · obtain ⟨d0, -, rfl⟩ := hmem o ho
-      rfl
-  · exact h.tools_allowed
-  · exact h.names_valid
-  · exact h.descriptions
-  · exact h.signals_live
-  · exact h.abortSteps_target
-  · simp only [List.mem_append, List.mem_singleton]
-    intro ts hts o ho
-    rcases hts with hts | rfl
-    · exact h.toolObjects_realm ts hts o ho
-    · obtain ⟨d0, -, rfl⟩ := hmem o ho
-      exact hc
-  · simp only [List.mem_append, List.mem_singleton]
-    intro ts hts o ho d hd heq
-    rcases hts with hts | rfl
-    · exact h.toolObjects_exposed ts hts o ho d hd heq
-    · obtain ⟨d0, hd0, rfl, hx⟩ := hexp o ho
-      have := h.id_determines d hd d0 hd0 heq
-      subst this
-      exact hx
 
 /-! ### How states evolve
 
@@ -410,14 +328,14 @@ theorem evolves_toolObjects (s : State) (l : List (List ToolObject)) :
   ⟨rfl, Nat.le_refl _, fun _ hd => .inl hd⟩
 
 theorem addTool_evolves (s : State) (t : ToolManagerTool) (sig : Option Nat)
-    (exp : List OriginArg) (doc : Nat) : Evolves s (addTool s t sig exp doc) := by
+    (exp : Exposure) (doc : Nat) : Evolves s (addTool s t sig exp doc) := by
   refine ⟨rfl, Nat.le_succ _, fun d hd => ?_⟩
   rcases mem_addTool.mp hd with hd | rfl
   · exact .inl hd
   · exact .inr (Nat.le_refl _)
 
 theorem registerTool_evolves (s : State) (t : ToolManagerTool) (sig : Option Nat)
-    (exp : List OriginArg) (doc : Nat) : Evolves s (registerTool s t sig exp doc).1 := by
+    (exp : Exposure) (doc : Nat) : Evolves s (registerTool s t sig exp doc).1 := by
   cases hc : registerToolChecks s t sig exp doc with
   | some e => rw [registerTool_of_checks_some hc]; exact .refl s
   | none => rw [registerTool_of_checks hc]; exact addTool_evolves s t sig exp doc
@@ -429,10 +347,10 @@ theorem unregisterBySignal_evolves (s : State) (sig : Nat) :
   · rw [unregisterBySignal_of_fresh hn]
     exact ⟨rfl, Nat.le_refl _, fun d hd => .inl (mem_filter_signal.mp hd).1⟩
 
-theorem getTools_evolves (s : State) (fo : List OriginArg) (c : Nat) :
-    Evolves s (getTools s fo c).1 := by
-  rcases getTools_state (s := s) (fromOrigins := fo) (c := c) with hs | ⟨_, -, -, hs⟩ <;>
-    rw [hs] <;> exact evolves_toolObjects s _
+theorem evolves_sources (s : State) (l : List (Option Source)) :
+    Evolves s { s with sources := l } :=
+  ⟨rfl, Nat.le_refl _, fun _ hd => .inl hd⟩
+
 
 theorem callbackEffect_spec {s : State} (h : Invariant s) (d : ToolDef) :
     Invariant (callbackEffect s d) ∧ Evolves s (callbackEffect s d) := by
@@ -454,14 +372,15 @@ theorem executeTool_spec {s : State} (h : Invariant s) (c i : Nat) (x : Input) :
   repeat' split
   all_goals first | exact ⟨h, .refl s⟩ | exact toolExecuteEffect_spec h _ _
 
-/-! ### `Tool` objects read from an earlier state -/
+/-! ### `Tool` objects listed from an earlier state -/
 
 /-- What the invariant asks of a `Tool` object held in state `t`. -/
 def ObjOK (t : State) (o : ToolObject) : Prop :=
   o.id < t.nextId ∧ (∀ d ∈ t.tools, d.id = o.id → d.name = o.name ∧ d.doc = o.source) ∧
-    o.origin = docOrigin t o.source ∧ docAllowed t o.realm = true ∧
-    ∀ d ∈ t.tools, d.id = o.id →
-      toolIsExposed (docOrigin t d.doc) d.exposedOrigins (docOrigin t o.realm) = true
+    o.origin = docOrigin t o.source ∧
+    (∀ d ∈ t.tools, d.id = o.id →
+      toolIsExposed (docOrigin t d.doc) d.exposedOrigins (docOrigin t o.realm) = true) ∧
+    ∀ d ∈ t.tools, d.id = o.id → o.nlp = d.properties.isSome
 
 theorem appendObjects_invariant {t : State} (h : Invariant t) {L : List (List ToolObject)}
     (hL : ∀ objs ∈ L, ∀ o ∈ objs, ObjOK t o) :
@@ -482,31 +401,27 @@ theorem appendObjects_invariant {t : State} (h : Invariant t) {L : List (List To
     rcases List.mem_append.mp hts with hts | hts
     · exact h.toolObjects_origin ts hts o ho
     · exact (hL ts hts o ho).2.2.1
-  · exact h.tools_allowed
   · exact h.names_valid
   · exact h.descriptions
   · exact h.signals_live
   · exact h.abortSteps_target
-  · intro ts hts o ho
-    rcases List.mem_append.mp hts with hts | hts
-    · exact h.toolObjects_realm ts hts o ho
-    · exact (hL ts hts o ho).2.2.2.1
   · intro ts hts o ho d hd heq
     rcases List.mem_append.mp hts with hts | hts
     · exact h.toolObjects_exposed ts hts o ho d hd heq
+    · exact (hL ts hts o ho).2.2.2.1 d hd heq
+  · intro ts hts o ho d hd heq
+    rcases List.mem_append.mp hts with hts | hts
+    · exact h.toolObjects_nlp ts hts o ho d hd heq
     · exact (hL ts hts o ho).2.2.2.2 d hd heq
 
-/-- The `Tool` objects a `getTools()` creates from state `s` stay valid in any state `s`
-    evolves to: tool ids are never reused, so a later tool with the same id is the same one. -/
-theorem getTools_objects_ok {s t : State} (hs : Invariant s) (he : Evolves s t)
-    (fo : List OriginArg) (c : Nat) :
-    ∀ o ∈ (getTools s fo c).1.toolObjects.getLastD [], ObjOK t o := by
+/-- The `Tool` objects a `ToolSource` lists from state `s` stay valid in any state `s` evolves
+    to: tool ids are never reused, so a later tool with the same id is the same one. -/
+theorem definitions_objects_ok {s t : State} (hs : Invariant s) (he : Evolves s t)
+    (src : Source) :
+    ∀ o ∈ (src.definitions s).map (ToolDef.object s src.observer), ObjOK t o := by
   intro o ho
-  rcases getTools_state (s := s) (fromOrigins := fo) (c := c) with hs' | ⟨fo', -, hc, hs'⟩ <;>
-    rw [hs'] at ho <;> simp only [List.getLastD_concat] at ho
-  · cases ho
   obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp ho
-  obtain ⟨hd0, -, -, hx⟩ := mem_discover.mp (mem_sortTools.mp hd0)
+  obtain ⟨-, hd0, hdoc, -, hx⟩ := mem_definitions.mp hd0
   -- A tool of `t` with `d0`'s id is `d0`: ids issued after `s` are larger.
   have hsame : ∀ d ∈ t.tools, d.id = d0.id → d = d0 := by
     intro d hd heq
@@ -514,15 +429,47 @@ theorem getTools_objects_ok {s t : State} (hs : Invariant s) (he : Evolves s t)
     · exact hs.id_determines d hd d0 hd0 heq
     · rw [heq] at hle
       exact absurd hle (Nat.not_le.mpr (hs.ids_issued d0 hd0))
-  refine ⟨Nat.lt_of_lt_of_le (hs.ids_issued d0 hd0) he.nextId, fun d hd heq => ?_, ?_, ?_,
-    fun d hd heq => ?_⟩
+  refine ⟨Nat.lt_of_lt_of_le (hs.ids_issued d0 hd0) he.nextId, fun d hd heq => ?_, ?_,
+    fun d hd heq => ?_, fun d hd heq => ?_⟩
   · have := hsame d hd heq
     subst this; exact ⟨rfl, rfl⟩
   · simp [ToolDef.object, he.docOrigin]
-  · simpa [ToolDef.object, he.docAllowed] using hc
   · have := hsame d hd heq
     subst this
-    simpa [ToolDef.object, he.docOrigin] using hx
+    simpa [ToolDef.object, he.docOrigin, hdoc] using hx
+  · have := hsame d hd heq
+    subst this
+    rfl
+
+theorem readSource_state (s : State) (src : Source) :
+    (readSource s src).1 = { s with toolObjects :=
+      s.toolObjects ++ [(src.definitions s).map (ToolDef.object s src.observer)] } := rfl
+
+theorem readSource_spec {s : State} (h : Invariant s) (src : Source) :
+    Invariant (readSource s src).1 ∧ Evolves s (readSource s src).1 := by
+  rw [readSource_state]
+  refine ⟨appendObjects_invariant h fun objs hobjs o ho => ?_, evolves_toolObjects s _⟩
+  simp only [List.mem_singleton] at hobjs
+  subst hobjs
+  exact definitions_objects_ok h (.refl s) src o ho
+
+theorem toolSource_spec {s : State} (h : Invariant s) (target : Nat) (fo : List OriginArg)
+    (sig : Option Nat) (doc : Nat) :
+    Invariant (toolSource s target fo sig doc).1 ∧ Evolves s (toolSource s target fo sig doc).1 := by
+  unfold toolSource
+  split
+  · have h' := appendObjects_invariant (L := [[]]) (invariant_sources h (s.sources ++ [none]))
+      (by intro objs hobjs o ho; simp only [List.mem_singleton] at hobjs; subst hobjs; cases ho)
+    exact ⟨h', ⟨rfl, Nat.le_refl _, fun _ hd => .inl hd⟩⟩
+  · obtain ⟨hi, he⟩ := readSource_spec (invariant_sources h _) _
+    exact ⟨hi, (evolves_sources s _).trans he⟩
+
+theorem readTools_spec {s : State} (h : Invariant s) (k : Nat) :
+    Invariant (readTools s k).1 ∧ Evolves s (readTools s k).1 := by
+  unfold readTools
+  split
+  · exact readSource_spec h _
+  · exact ⟨h, .refl s⟩
 
 /-! ### `Op.concurrent` -/
 
@@ -536,46 +483,29 @@ theorem syncAction_spec {s : State} (h : Invariant s) (doc : Nat) (ps : List Pen
     | some e => exact ⟨h, .refl s⟩
     | none => exact ⟨addTool_invariant h hc, addTool_evolves s t sig exp doc⟩
   | abort g => exact ⟨unregisterBySignal_invariant h g, unregisterBySignal_evolves s g⟩
-  | getTools fo =>
+  | toolSource target fo sig =>
     simp only [syncAction]
-    repeat' split
-    all_goals exact ⟨h, .refl s⟩
+    split <;> exact ⟨invariant_sources h _, evolves_sources s _⟩
   | execute c k x sg =>
     simp only [syncAction]
     repeat' split
     all_goals exact ⟨h, .refl s⟩
   | cancel k => exact ⟨h, .refl s⟩
 
-/-- The script of an `Op.concurrent` keeps the invariant, and every state a `getTools()` may
-    read during it evolves to the state at its end. -/
+/-- The script of an `Op.concurrent` keeps the invariant. -/
 theorem syncPhase_spec {doc : Nat} (as : List Action) :
-    ∀ {s : State} {ps : List Pending} {hist : List State}, Invariant s →
-      Invariant (syncPhase doc s ps hist as).1 ∧ Evolves s (syncPhase doc s ps hist as).1 ∧
-      ∀ st ∈ (syncPhase doc s ps hist as).2.2, st ∈ hist ∨
-        (Invariant st ∧ Evolves st (syncPhase doc s ps hist as).1) := by
+    ∀ {s : State} {ps : List Pending}, Invariant s →
+      Invariant (syncPhase doc s ps as).1 ∧ Evolves s (syncPhase doc s ps as).1 := by
   induction as with
-  | nil =>
-    intro s ps hist h
-    simp only [syncPhase, List.mem_append, List.mem_singleton]
-    refine ⟨h, .refl s, fun st hst => ?_⟩
-    rcases hst with hst | rfl
-    · exact .inl hst
-    · exact .inr ⟨h, .refl _⟩
+  | nil => intro s ps h; exact ⟨h, .refl s⟩
   | cons a as ih =>
-    intro s ps hist h
+    intro s ps h
     obtain ⟨hi, he⟩ := syncAction_spec h doc ps a
     rcases hsa : syncAction doc s ps a with ⟨s', p, ps'⟩
     rw [hsa] at hi he
     simp only [syncPhase, hsa]
-    obtain ⟨hi', he', hh⟩ := ih (ps := ps' ++ [p.since hist.length]) (hist := hist ++ [s]) hi
-    refine ⟨hi', he.trans he', fun st hst => ?_⟩
-    rcases hh st hst with hst | hst
-    · rcases List.mem_append.mp hst with hst | hst
-      · exact .inl hst
-      · simp only [List.mem_singleton] at hst
-        subst hst
-        exact .inr ⟨h, he.trans he'⟩
-    · exact .inr hst
+    obtain ⟨hi', he'⟩ := ih (ps := ps' ++ [p]) hi
+    exact ⟨hi', he.trans he'⟩
 
 theorem asyncStep_spec {s : State} (h : Invariant s) (p : Pending) :
     Invariant (asyncStep s p).1 ∧ Evolves s (asyncStep s p).1 := by
@@ -591,27 +521,22 @@ theorem asyncStep_spec {s : State} (h : Invariant s) (p : Pending) :
       · exact callbackEffect_spec h d
   | _ => exact ⟨h, .refl s⟩
 
-/-- The tool executions of an `Op.concurrent` keep the invariant, and every state after one of
-    them evolves to the state at the end. -/
+/-- The tool executions of an `Op.concurrent` keep the invariant. -/
 theorem asyncPhase_spec {ps : List Pending} (order : List Nat) :
     ∀ {s : State}, Invariant s →
-      Invariant (asyncPhase ps s order).1 ∧ Evolves s (asyncPhase ps s order).1 ∧
-      ∀ st ∈ (asyncPhase ps s order).2.2.1,
-        Invariant st ∧ Evolves st (asyncPhase ps s order).1 := by
+      Invariant (asyncPhase ps s order).1 ∧ Evolves s (asyncPhase ps s order).1 := by
   induction order with
-  | nil => intro s h; exact ⟨h, .refl s, by simp [asyncPhase]⟩
+  | nil => intro s h; exact ⟨h, .refl s⟩
   | cons i is ih =>
     intro s h
     obtain ⟨hi, he⟩ := asyncStep_spec h (ps[i]?.getD .invalid)
     rcases has : asyncStep s (ps[i]?.getD .invalid) with ⟨s', o, g⟩
     rw [has] at hi he
     simp only at hi he
-    obtain ⟨hi', he', hh⟩ := ih hi
-    simp only [asyncPhase, has, List.mem_cons]
-    refine ⟨hi', he.trans he', fun st hst => ?_⟩
-    rcases hst with rfl | hst
-    · exact ⟨hi, he'⟩
-    · exact hh st hst
+    obtain ⟨hi', he'⟩ := ih hi
+    simp only [asyncPhase, has]
+    exact ⟨hi', he.trans he'⟩
+
 
 theorem mem_choices {α : Type} {L : List (List α)} {picked : List α} (h : picked ∈ choices L)
     {x : α} (hx : x ∈ picked) : ∃ l ∈ L, x ∈ l := by
@@ -625,29 +550,26 @@ theorem mem_choices {α : Type} {L : List (List α)} {picked : List α} (h : pic
     · obtain ⟨l, hl, hxl⟩ := ih hrest hx
       exact ⟨l, List.mem_cons_of_mem _ hl, hxl⟩
 
-/-- The `Tool` objects an `Op.concurrent` call can return: none, or what a `getTools()` would
-    create from one of the states it may read. -/
-theorem callChoices_objs {doc : Nat} {hist ahist : List State} {ex : List (Nat × Outcome)}
+/-- The `Tool` objects an `Op.concurrent` call can return: none, or what a `ToolSource` lists
+    once every task has run. -/
+theorem callChoices_objs {sA : State} {ex : List (Nat × Outcome)}
     {gs : List Nat} {i : Nat} {p : Pending} {x : Outcome × Option (List ToolObject)}
-    (hx : x ∈ callChoices doc hist ahist ex gs i p) {objs : List ToolObject}
+    (hx : x ∈ callChoices sA ex gs i p) {objs : List ToolObject}
     (hobjs : x.2 = some objs) :
-    objs = [] ∨ ∃ st, (st ∈ hist ∨ st ∈ ahist) ∧
-      ∃ fo, objs = (getTools st fo doc).1.toolObjects.getLastD [] := by
+    objs = [] ∨ ∃ src : Source, objs = (src.definitions sA).map (ToolDef.object sA src.observer) := by
   cases p with
   | settled o => simp [callChoices] at hx; subst hx; cases hobjs
-  | readFailed e => simp [callChoices] at hx; subst hx; cases hobjs; exact .inl rfl
+  | sourceFailed e => simp [callChoices] at hx; subst hx; cases hobjs; exact .inl rfl
   | registered sig ab =>
     simp only [callChoices] at hx
     repeat' split at hx
     all_goals simp at hx
     all_goals rcases hx with rfl | rfl <;> cases hobjs
-  | reading fo since =>
-    simp only [callChoices, List.mem_map] at hx
-    obtain ⟨st, hst, rfl⟩ := hx
+  | reading src =>
+    simp only [callChoices, List.mem_singleton] at hx
+    subst hx
     cases hobjs
-    rcases List.mem_append.mp hst with hst | hst
-    · exact .inr ⟨st, .inl (List.mem_of_mem_drop hst), fo, rfl⟩
-    · exact .inr ⟨st, .inr hst, fo, rfl⟩
+    exact .inr ⟨src, by simp [readSource_state]⟩
   | executing => simp [callChoices] at hx; subst hx; cases hobjs
   | invalid => simp [callChoices] at hx; subst hx; cases hobjs
 
@@ -656,34 +578,30 @@ theorem concurrent_spec {s : State} (h : Invariant s) (as : List Action) (doc : 
     ∀ p ∈ concurrent s as doc, Invariant p.1 ∧ Evolves s p.1 := by
   intro p hp
   unfold concurrent at hp
-  obtain ⟨hiE, heE, hhist⟩ := syncPhase_spec (doc := doc) (ps := []) (hist := []) as h
-  rcases hsync : syncPhase doc s [] [] as with ⟨sEnd, ps, hist⟩
-  rw [hsync] at hiE heE hhist
+  obtain ⟨hiE, heE⟩ := syncPhase_spec (doc := doc) (ps := []) as h
+  rcases hsync : syncPhase doc s [] as with ⟨sEnd, ps⟩
+  rw [hsync] at hiE heE
   simp only [hsync] at hp
   split at hp
   · simp only [List.mem_singleton] at hp; subst hp; exact ⟨h, .refl s⟩
   simp only [List.mem_flatMap, List.mem_map] at hp
   obtain ⟨order, -, picked, hpicked, rfl⟩ := hp
-  obtain ⟨hiA, heA, hahist⟩ := asyncPhase_spec (ps := ps) order hiE
-  rcases hasync : asyncPhase ps sEnd order with ⟨sA, ex, ahist, gs⟩
-  rw [hasync] at hiA heA hahist
+  obtain ⟨hiA, heA⟩ := asyncPhase_spec (ps := ps) order hiE
+  rcases hasync : asyncPhase ps sEnd order with ⟨sA, ex, gs⟩
+  rw [hasync] at hiA heA
   simp only [hasync] at hpicked ⊢
   refine ⟨appendObjects_invariant hiA fun objs hobjs o ho => ?_,
     (heE.trans heA).trans (evolves_toolObjects _ _)⟩
   obtain ⟨x, hx, hxo⟩ := List.mem_filterMap.mp hobjs
   obtain ⟨l, hl, hxl⟩ := mem_choices hpicked hx
   obtain ⟨j, -, rfl⟩ := List.mem_map.mp hl
-  rcases callChoices_objs hxl hxo with rfl | ⟨st, hst, fo, rfl⟩
+  rcases callChoices_objs hxl hxo with rfl | ⟨src, rfl⟩
   · cases ho
-  rcases hst with hst | hst
-  · rcases hhist st hst with hst | ⟨his, hes⟩
-    · cases hst
-    · exact getTools_objects_ok his (hes.trans heA) fo doc o ho
-  · obtain ⟨his, hes⟩ := hahist st hst
-    exact getTools_objects_ok his hes fo doc o ho
+  · exact definitions_objects_ok hiA (.refl sA) src o ho
+
 
 theorem registerAbortSync_invariant {s : State} (h : Invariant s) (t : ToolManagerTool)
-    (sig : Nat) (exp : List OriginArg) (doc : Nat) :
+    (sig : Nat) (exp : Exposure) (doc : Nat) :
     Invariant (registerAbortSync s t sig exp doc).1 :=
   unregisterBySignal_invariant (registerTool_invariant h t (some sig) exp doc) sig
 
@@ -717,9 +635,11 @@ theorem step_spec {s : State} (h : Invariant s) (op : Op) :
       | exact ⟨registerAbortSync_invariant h _ _ _ _,
           (registerTool_evolves s _ _ _ _).trans (unregisterBySignal_evolves _ _)⟩
       | exact ⟨unregisterBySignal_invariant h _, unregisterBySignal_evolves s _⟩
-      | exact ⟨getTools_invariant h _ _, getTools_evolves s _ _⟩
+      | exact toolSource_spec h _ _ _ _
+      | exact readTools_spec h _
       | exact executeTool_spec h _ _ _
       | exact waitForToolsUntil_spec h _ _
+
 
 theorem step_invariant {s : State} (h : Invariant s) (op : Op) :
     ∀ p ∈ step s op, Invariant p.1 :=
@@ -761,30 +681,29 @@ theorem reachable_invariant (ops : List Op) : ∀ p ∈ run {} ops, Invariant p.
     check before it adds anything. (This doesn't hold for `registerAbortSync`, whose `AbortError`
     comes after the tool was added and removed.) -/
 theorem registerTool_err_state (s : State) (t : ToolManagerTool) (sig : Option Nat)
-    (exp : List OriginArg) (doc : Nat) (e : Err)
+    (exp : Exposure) (doc : Nat) (e : Err)
     (h : (registerTool s t sig exp doc).2 = .err e) : (registerTool s t sig exp doc).1 = s := by
   cases hc : registerToolChecks s t sig exp doc with
   | some e' => rw [registerTool_of_checks_some hc]
   | none => rw [registerTool_of_checks hc] at h; cases h
 
-/-- The new tool is in its own document's `discover` list with no `fromOrigins`. -/
+/-- The new tool is in the `discover` list of a `ToolSource` its own document makes for its own
+    window, with no `fromOrigins`. -/
 theorem newTool_discovered {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat} (hc : registerToolChecks s t sig exp doc = none) :
-    newTool s t sig exp doc ∈ discover (addTool s t sig exp doc) doc [] := by
-  obtain ⟨-, hallowed, -⟩ := registerToolChecks_eq_none.mp hc
-  refine mem_discover.mpr ⟨mem_addTool.mpr (.inr rfl), lt_of_docAllowed hallowed, ?_, ?_⟩ <;>
-    simp [requested, toolIsExposed, newTool, docAllowed, docOrigin, addTool] <;>
-    simpa [docAllowed] using hallowed
+    {exp : Exposure} {doc : Nat} :
+    newTool s t sig exp doc ∈ discover (addTool s t sig exp doc) doc [] doc := by
+  refine mem_discover.mpr ⟨mem_addTool.mpr (.inr rfl), rfl, ?_, ?_⟩ <;>
+    simp [requested, toolIsExposed]
 
-/-- After `registerTool()` fulfills, the next `getTools()` in the same document lists a tool with
-    the registered name, as its own (`source` is the caller). Registered with
+/-- After `registerTool()` fulfills, a `ToolSource` the same document makes for its own window
+    lists a tool with the registered name, as its own (`source` is the caller). Registered with
     `naturalLanguageProperties`, its `title`, `description`, `inputSchema`, `outputSchema` and
     `annotations` are the ones passed in (an omitted title as `""`, schemas as their JSON).
     Registered without, its `title` and `description` are `""` and the others null. -/
-theorem registerTool_then_getTools {s : State} {t : ToolManagerTool} {sig : Option Nat}
-    {exp : List OriginArg} {doc : Nat}
+theorem registerTool_then_toolSource {s : State} {t : ToolManagerTool} {sig : Option Nat}
+    {exp : Exposure} {doc : Nat} (hdoc : doc < s.docs.length)
     (h : (registerTool s t sig exp doc).2 = .ok) :
-    ∃ ts, (getTools (registerTool s t sig exp doc).1 [] doc).2 = .tools ts ∧
+    ∃ ts, (toolSource (registerTool s t sig exp doc).1 doc [] none doc).2 = .tools ts ∧
       ∃ v ∈ ts, v.name = t.name ∧ v.source = none ∧
         match t.naturalLanguageProperties with
         | some p => v.title = p.title.getD "" ∧ some v.description = p.description ∧
@@ -793,12 +712,14 @@ theorem registerTool_then_getTools {s : State} {t : ToolManagerTool} {sig : Opti
         | none => v.title = "" ∧ v.description = "" ∧ v.inputSchema = "null" ∧
             v.outputSchema = "null" ∧ v.annotations = "null" := by
   have hc := registerTool_ok_iff.mp h
-  obtain ⟨-, hallowed, -⟩ := registerToolChecks_eq_none.mp hc
   rw [registerTool_of_checks hc]
-  have ha : docAllowed (addTool s t sig exp doc) doc = true := hallowed
-  refine ⟨_, by simp [getTools, ha, parseOrigins]; rfl, (newTool s t sig exp doc).view doc, ?_,
-    rfl, by simp [ToolDef.view, newTool], ?_⟩
-  · exact List.mem_map_of_mem (mem_sortTools.mpr (newTool_discovered hc))
+  have hlen : ¬ (addTool s t sig exp doc).docs.length ≤ doc := Nat.not_le.mpr hdoc
+  refine ⟨_, by simp [toolSource, newSource, hlen, parseOrigins, readSource]; rfl,
+    (newTool s t sig exp doc).view doc, ?_, rfl, by simp [ToolDef.view, newTool], ?_⟩
+  · refine List.mem_map_of_mem (mem_definitions.mpr ?_)
+    obtain ⟨hd, hdd, hr, hx⟩ := mem_discover.mp (newTool_discovered (s := s) (t := t)
+      (sig := sig) (exp := exp) (doc := doc))
+    exact ⟨by simp [Source.observing], hd, hdd, hr, hx⟩
   · cases hn : t.naturalLanguageProperties with
     | none => simp [ToolDef.view, newTool, hn, Annotations.exposed]
     | some p =>
@@ -810,9 +731,10 @@ theorem registerTool_then_getTools {s : State} {t : ToolManagerTool} {sig : Opti
     signal succeeds, that signal had not fired. It follows directly from the check just before
     it. -/
 theorem registerTool_assert_signal {s : State} {t : ToolManagerTool} {g : Nat}
-    {exp : List OriginArg} {doc : Nat}
+    {exp : Exposure} {doc : Nat}
     (h : (registerTool s t (some g) exp doc).2 = .ok) : g ∉ s.aborted :=
-  (registerToolChecks_eq_none.mp (registerTool_ok_iff.mp h)).2.2.2.2.2.1 g rfl
+  (registerToolChecks_eq_none.mp (registerTool_ok_iff.mp h)).2.2.2.2.1 g rfl
+
 
 /-! ### Unregistering through the signal -/
 
@@ -837,114 +759,113 @@ theorem unregisterBySignal_tools {s : State} (h : Invariant s) (sig : Nat) :
     cases hs : d.signal <;> simp_all
   · rw [unregisterBySignal_of_fresh hn]
 
-/-! ### `getTools()` and exposure -/
+/-! ### `ToolSource` and exposure -/
 
-/-- The tools `getTools()` resolves with, and the `Tool` objects it creates: when it fulfills,
-    `fromOrigins` parsed, and the result is `discover`'s list sorted by name. -/
-theorem getTools_tools {s : State} {fromOrigins : List OriginArg} {c : Nat}
-    {ts : List ToolView} (h : (getTools s fromOrigins c).2 = .tools ts) :
-    ∃ fo, parseOrigins fromOrigins = some fo ∧ docAllowed s c = true ∧
-      ts = (sortTools (discover s c fo)).map (ToolDef.view c) ∧
-      (getTools s fromOrigins c).1.toolObjects =
-        s.toolObjects ++ [(sortTools (discover s c fo)).map (ToolDef.object s c)] := by
-  unfold getTools at h ⊢
+/-- The tools a `ToolSource` has once it is constructed and the page has settled, and the `Tool`
+    objects behind them: when the constructor didn't throw, its target is in the frame tree,
+    `fromOrigins` parsed, and the tools are the `ToolSource`'s definitions. -/
+theorem toolSource_tools {s : State} {target : Nat} {fromOrigins : List OriginArg}
+    {sig : Option Nat} {c : Nat} {ts : List ToolView}
+    (h : (toolSource s target fromOrigins sig c).2 = .tools ts) :
+    ∃ fo, parseOrigins fromOrigins = some fo ∧ target < s.docs.length ∧
+      ts = ((⟨c, target, fo, sig⟩ : Source).definitions s).map (ToolDef.view c) ∧
+      (toolSource s target fromOrigins sig c).1.toolObjects =
+        s.toolObjects ++ [((⟨c, target, fo, sig⟩ : Source).definitions s).map (ToolDef.object s c)] := by
+  unfold toolSource newSource at h ⊢
   split at h
   · cases h
-  · rename_i ha
-    split at h
-    · cases h
-    · rename_i fo hfo
-      cases h
-      exact ⟨fo, hfo, by simpa using ha, rfl, by simp [ha]⟩
+  · rename_i src hsrc
+    split at hsrc
+    · cases hsrc
+    · rename_i hlen
+      split at hsrc
+      · cases hsrc
+      · rename_i fo hfo
+        cases hsrc
+        cases h
+        exact ⟨fo, hfo, Nat.lt_of_not_le hlen, rfl, by simp [readSource_state]; rfl⟩
 
-/-- **A tool is only ever discovered by an origin it is exposed to.** Every `Tool` that
-    `getTools()` in document `c` returns is a registration in a document allowed to use "tools"
-    that is either same origin with `c` or listed in `fromOrigins` (the consumer's opt-in), and
-    the tool is exposed to `c`'s origin: `c` is same origin with the tool owner or listed in its
-    `exposedTo` (the provider's opt-in). -/
-theorem getTools_exposed {s : State} {fromOrigins : List OriginArg} {c : Nat}
-    {ts : List ToolView} (h : (getTools s fromOrigins c).2 = .tools ts) :
+/-- **A tool is only ever listed for an origin it is exposed to.** Every `Tool` in the `tools`
+    of a `ToolSource` that document `c` made for document `target` is a registration of
+    `target`, which is either same origin with `c` or listed in `fromOrigins` (the consumer's
+    opt-in), and the tool is exposed to `c`'s origin: `c` is same origin with the tool owner or
+    listed in its `exposedToOrigins` (the provider's opt-in). -/
+theorem toolSource_exposed {s : State} {target : Nat} {fromOrigins : List OriginArg}
+    {sig : Option Nat} {c : Nat} {ts : List ToolView}
+    (h : (toolSource s target fromOrigins sig c).2 = .tools ts) :
     ∃ fo, parseOrigins fromOrigins = some fo ∧
       ∃ found : List ToolDef, ts = found.map (ToolDef.view c) ∧
-        (getTools s fromOrigins c).1.toolObjects =
+        (toolSource s target fromOrigins sig c).1.toolObjects =
           s.toolObjects ++ [found.map (ToolDef.object s c)] ∧
-        ∀ d ∈ found, d ∈ s.tools ∧ docAllowed s d.doc = true ∧
-          (docOrigin s d.doc = docOrigin s c ∨ docOrigin s d.doc ∈ fo) ∧
+        ∀ d ∈ found, d ∈ s.tools ∧ d.doc = target ∧
+          (docOrigin s target = docOrigin s c ∨ docOrigin s target ∈ fo) ∧
           toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s c) = true := by
-  obtain ⟨fo, hfo, -, hts, hobj⟩ := getTools_tools h
+  obtain ⟨fo, hfo, -, hts, hobj⟩ := toolSource_tools h
   refine ⟨fo, hfo, _, hts, hobj, fun d hd => ?_⟩
-  obtain ⟨hd, -, hr, hx⟩ := mem_discover.mp (mem_sortTools.mp hd)
-  simp only [requested, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.contains_iff_mem]
-    at hr
-  exact ⟨hd, hr.1, hr.2, hx⟩
+  obtain ⟨-, hd, hdoc, hr, hx⟩ := mem_definitions.mp hd
+  simp only [requested, Bool.or_eq_true, beq_iff_eq, List.contains_iff_mem] at hr
+  exact ⟨hd, hdoc, hr, by simpa [hdoc] using hx⟩
 
-/-- With no `fromOrigins`, `getTools()` only returns tools from documents same origin with the
-    caller. -/
-theorem getTools_same_origin {s : State} {c : Nat} {ts : List ToolView}
-    (h : (getTools s [] c).2 = .tools ts) :
-    ∃ found : List ToolDef, ts = found.map (ToolDef.view c) ∧
-      ∀ d ∈ found, docOrigin s d.doc = docOrigin s c := by
-  obtain ⟨fo, hfo, found, hts, -, hall⟩ := getTools_exposed h
+/-- With no `fromOrigins`, a `ToolSource` only lists the tools of a document that is same
+    origin with the one that made it. -/
+theorem toolSource_same_origin {s : State} {target : Nat} {sig : Option Nat} {c : Nat}
+    {ts : List ToolView} (h : (toolSource s target [] sig c).2 = .tools ts) (hne : ts ≠ []) :
+    docOrigin s target = docOrigin s c := by
+  obtain ⟨fo, hfo, found, rfl, -, hall⟩ := toolSource_exposed h
   simp only [parseOrigins, List.mapM_nil, Option.pure_def, Option.some.injEq] at hfo
   subst hfo
-  exact ⟨found, hts, fun d hd => (hall d hd).2.2.1.resolve_right (by simp)⟩
+  cases found with
+  | nil => simp at hne
+  | cons d _ => exact (hall d List.mem_cons_self).2.2.1.resolve_right (by simp)
 
-/-- `getTools()` lists tools in increasing order of name, and strictly increasing among the
-    tools of one document (`source`). Tools from different documents may share a name; the sort
-    is stable, so they come in tree order. -/
-theorem getTools_sorted {s : State} (h : Invariant s) {fromOrigins : List OriginArg} {c : Nat}
-    {ts : List ToolView} (hts : (getTools s fromOrigins c).2 = .tools ts) :
-    ts.Pairwise fun a b => a.name ≤ b.name ∧ (a.source = b.source → a.name < b.name) := by
-  obtain ⟨fo, -, -, rfl, -⟩ := getTools_tools hts
+/-- A `ToolSource` lists tools in strictly increasing order of name. -/
+theorem toolSource_sorted {s : State} (h : Invariant s) {target : Nat}
+    {fromOrigins : List OriginArg} {sig : Option Nat} {c : Nat} {ts : List ToolView}
+    (hts : (toolSource s target fromOrigins sig c).2 = .tools ts) :
+    ts.Pairwise fun a b => a.name < b.name := by
+  obtain ⟨fo, -, -, rfl, -⟩ := toolSource_tools hts
+  simp only [Source.definitions]
+  split
+  case isFalse => simp
   have hle := List.pairwise_mergeSort (le := fun a b : ToolDef => decide (a.name ≤ b.name))
     (fun _ _ _ hab hbc => by simp only [decide_eq_true_eq] at *; exact Std.le_trans hab hbc)
     (fun a b => by simp only [Bool.or_eq_true, decide_eq_true_eq]; exact Std.le_total)
-    (discover s c fo)
-  -- Within one document, discovered names are distinct.
-  have hdisc : (discover s c fo).Pairwise fun a b => a.doc = b.doc → a.name ≠ b.name := by
+    (discover s c fo target)
+  -- The tools are all `target`'s, so their names are distinct.
+  have hdisc : (discover s c fo target).Pairwise fun a b => a.name ≠ b.name := by
     unfold discover
-    refine List.pairwise_flatMap.mpr ⟨fun i _ => ?_, ?_⟩
-    · split
-      · exact h.names_unique.sublist List.filter_sublist
-      · exact List.Pairwise.nil
-    · refine (List.pairwise_lt_range (n := s.docs.length)).imp fun {i j} hij => ?_
-      intro x hx y hy hdoc
-      split at hx
-      · split at hy
-        · simp only [List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hx hy
-          exact absurd (hx.2.1 ▸ hy.2.1 ▸ hdoc) (Nat.ne_of_lt hij)
-        · simp at hy
-      · simp at hx
-  have hne : (sortTools (discover s c fo)).Pairwise
-      fun a b => a.doc = b.doc → a.name ≠ b.name :=
-    ((List.mergeSort_perm _ _).pairwise_iff fun {a b} hab hdoc heq =>
-      hab hdoc.symm heq.symm).mpr hdisc
+    split
+    · refine (h.names_unique.sublist List.filter_sublist).imp_of_mem fun {a b} ha hb hab => ?_
+      simp only [List.mem_filter, Bool.and_eq_true, beq_iff_eq] at ha hb
+      exact hab (ha.2.1.trans hb.2.1.symm)
+    · exact List.Pairwise.nil
+  have hne : (sortTools (discover s c fo target)).Pairwise fun a b => a.name ≠ b.name :=
+    ((List.mergeSort_perm _ _).pairwise_iff fun {a b} hab heq => hab heq.symm).mpr hdisc
   rw [List.pairwise_map]
   refine (hle.and hne).imp fun ⟨hab, hne⟩ => ?_
-  have hab := of_decide_eq_true hab
-  refine ⟨hab, fun hsrc => Std.lt_of_le_of_ne hab (hne ?_)⟩
-  simp only [ToolDef.view] at hsrc
-  split at hsrc <;> split at hsrc <;> simp_all
+  exact Std.lt_of_le_of_ne (of_decide_eq_true hab) hne
 
-/-- `getTools()` never returns two tools with the same name from the same document. -/
-theorem getTools_names_unique {s : State} (h : Invariant s) {fromOrigins : List OriginArg}
-    {c : Nat} {ts : List ToolView} (hts : (getTools s fromOrigins c).2 = .tools ts) :
-    ts.Pairwise fun a b => a.source = b.source → a.name ≠ b.name :=
-  (getTools_sorted h hts).imp fun ⟨_, hlt⟩ hsrc heq => by
-    have := hlt hsrc; rw [heq] at this; exact Std.lt_irrefl this
+/-- A `ToolSource` never lists two tools with the same name. -/
+theorem toolSource_names_unique {s : State} (h : Invariant s) {target : Nat}
+    {fromOrigins : List OriginArg} {sig : Option Nat} {c : Nat} {ts : List ToolView}
+    (hts : (toolSource s target fromOrigins sig c).2 = .tools ts) :
+    ts.Pairwise fun a b => a.name ≠ b.name :=
+  (toolSource_sorted h hts).imp fun hlt heq => by
+    rw [heq] at hlt; exact Std.lt_irrefl hlt
 
-/-- A document not allowed to use "tools" never has tools, so no caller ever discovers one
-    there. -/
-theorem getTools_not_from_disallowed {s : State} {fromOrigins : List OriginArg} {c : Nat}
-    {ts : List ToolView} (hts : (getTools s fromOrigins c).2 = .tools ts) :
-    ∀ v ∈ ts, ∀ d, v.source = some d → docAllowed s d = true := by
-  obtain ⟨fo, -, found, rfl, -, hall⟩ := getTools_exposed hts
-  intro v hv d hsrc
-  obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hv
-  simp only [ToolDef.view] at hsrc
-  split at hsrc
-  · cases hsrc
-  · cases hsrc; exact (hall d0 hd0).2.1
+/-- A `ToolSource` whose `signal` was already aborted never lists a tool. -/
+theorem toolSource_aborted {s : State} {target : Nat} {fromOrigins : List OriginArg} {g : Nat}
+    {c : Nat} {ts : List ToolView} (hg : g ∈ s.aborted)
+    (h : (toolSource s target fromOrigins (some g) c).2 = .tools ts) : ts = [] := by
+  obtain ⟨fo, -, -, rfl, -⟩ := toolSource_tools h
+  simp [Source.definitions, Source.observing, hg]
+
+/-- Once a `ToolSource`'s `signal` has aborted, reading its `tools` gives none, whatever its
+    source document has registered. -/
+theorem readTools_stopped {s : State} {k : Nat} {src : Source}
+    (hk : s.sources[k]? = some (some src)) {g : Nat} (hg : src.signal = some g)
+    (ha : g ∈ s.aborted) : (readTools s k).2 = .tools [] := by
+  simp [readTools, hk, readSource, Source.definitions, Source.observing, hg, ha]
 
 /-! ### `Tool.execute()` -/
 
@@ -969,52 +890,53 @@ theorem mem_lookup {s : State} {doc id : Nat} {d : ToolDef} (h : lookup s doc id
   simp only [Bool.and_eq_true, beq_iff_eq] at this
   exact ⟨hm, this⟩
 
-theorem Input.converts_of_serialize {x : Input} {json : String} (h : x.serialize = some json) :
-    x.converts = true := by
+theorem Input.converts_of_serialize {x : Input} {nlp : Bool} {value : String}
+    (h : x.serialize nlp = some value) : x.converts = true := by
   cases x <;> simp_all [Input.serialize, Input.converts]
 
-/-- What `Tool.execute()` can do with a `Tool`: reject before running anything
-    (`NotAllowedError`, `TypeError` or `NotFoundError`), or run the execute steps of the
-    registration the `Tool` identifies, in the `Tool`'s source document, when that registration
-    is exposed to the origin of the caller document, the one the `Tool` was created for. -/
+/-- What `Tool.execute()` can do with a `Tool`: reject before running anything (`TypeError`,
+    `DataCloneError` or `NotFoundError`), or run the execute steps of the registration the
+    `Tool` identifies, in the `Tool`'s source document, when that registration is exposed to the
+    origin of the caller document, the one the `Tool` was created for. -/
 theorem executeTool_cases {s : State} {call k : Nat} {tool : ToolObject}
     (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) (x : Input) :
-    (executeTool s call k x).2 = .err .notAllowed ∨
     (executeTool s call k x).2 = .err .typeError ∨
+    (executeTool s call k x).2 = .err .dataClone ∨
     (executeTool s call k x).2 = .err .notFound ∨
-    ∃ d ∈ s.tools, ∃ json, d.id = tool.id ∧ d.doc = tool.source ∧ x.serialize = some json ∧
+    ∃ d ∈ s.tools, ∃ value, d.id = tool.id ∧ d.doc = tool.source ∧
+      x.serialize tool.nlp = some value ∧
       toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s tool.realm) = true ∧
-      (executeTool s call k x).2 = completionOutcome (invokeExecuteCallback d x json) := by
+      (executeTool s call k x).2 = completionOutcome (invokeExecuteCallback d x value) := by
   unfold executeTool
   simp only [ht]
   split
-  · exact .inr (.inl rfl)
+  · exact .inl rfl
   · split
-    · exact .inl rfl
-    · split
+    · cases tool.nlp
       · exact .inr (.inl rfl)
-      · rename_i json hx
+      · exact .inl rfl
+    · rename_i value hx
+      split
+      · exact .inr (.inr (.inl rfl))
+      · rename_i d hl
+        obtain ⟨hd, hdoc, hid⟩ := mem_lookup hl
         split
         · exact .inr (.inr (.inl rfl))
-        · rename_i d hl
-          obtain ⟨hd, hdoc, hid⟩ := mem_lookup hl
-          split
-          · exact .inr (.inr (.inl rfl))
-          · rename_i hexp
-            refine .inr (.inr (.inr ⟨d, hd, json, hid, hdoc, hx, ?_, ?_⟩))
-            · rw [hdoc]; simpa using hexp
-            · simp [toolExecuteSteps, hl]
+        · rename_i hexp
+          refine .inr (.inr (.inr ⟨d, hd, value, hid, hdoc, hx, ?_, ?_⟩))
+          · rw [hdoc]; simpa using hexp
+          · simp [toolExecuteSteps, hl]
 
 /-- **A tool is never run for an origin it is not exposed to.** If the registration a `Tool`
     identifies is not exposed to the origin of the caller document, the one the `Tool` was
-    created for, the call rejects with `NotAllowedError`, `TypeError` or `NotFoundError` and the
+    created for, the call rejects with `TypeError`, `DataCloneError` or `NotFoundError` and the
     tool's `execute` callback does not run, whichever document's script calls `execute()`. -/
 theorem executeTool_not_exposed {s : State} {call k : Nat} {tool : ToolObject}
     (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) (x : Input)
     (hnot : ∀ d ∈ s.tools, d.id = tool.id →
       toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s tool.realm) = false) :
-    (executeTool s call k x).2 = .err .notAllowed ∨
     (executeTool s call k x).2 = .err .typeError ∨
+    (executeTool s call k x).2 = .err .dataClone ∨
     (executeTool s call k x).2 = .err .notFound := by
   rcases executeTool_cases ht x with h | h | h | ⟨d, hd, _, hid, -, -, hx, -⟩
   · exact .inl h
@@ -1022,40 +944,44 @@ theorem executeTool_not_exposed {s : State} {call k : Nat} {tool : ToolObject}
   · exact .inr (.inr h)
   · rw [hnot d hd hid] at hx; cases hx
 
-/-- What the invariant says of a `Tool` a caller holds: the document it was created for is
-    allowed to use "tools", and the registration it identifies, while it exists, is exposed to
-    that document's origin. `getTools()` checked both when it created the `Tool`, and neither a
-    document's policy nor a registration's exposed origins change afterwards. -/
+/-- What the invariant says of a `Tool` a caller holds: the registration it identifies, while it
+    exists, is exposed to the origin of the document the `Tool` was created for, and has natural
+    language properties exactly when the `Tool` says so. The `ToolSource` checked the first when
+    it listed the `Tool`, and a registration's exposed origins and properties never change. -/
 theorem toolObject_caller {s : State} (h : Invariant s) {c k : Nat} {tool : ToolObject}
     (ht : (s.toolObjects[c]?).bind (·[k]?) = some tool) :
-    docAllowed s tool.realm = true ∧ ∀ d ∈ s.tools, d.id = tool.id →
-      toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s tool.realm) = true := by
+    ∀ d ∈ s.tools, d.id = tool.id →
+      toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s tool.realm) = true ∧
+      tool.nlp = d.properties.isSome := by
   obtain ⟨ts, hts, hk⟩ : ∃ ts, s.toolObjects[c]? = some ts ∧ ts[k]? = some tool := by
     cases hc : s.toolObjects[c]? with
     | none => simp [hc] at ht
     | some ts => exact ⟨ts, rfl, by simpa [hc] using ht⟩
   have hm := List.mem_of_getElem? hts
   have ho := List.mem_of_getElem? hk
-  exact ⟨h.toolObjects_realm ts hm tool ho, h.toolObjects_exposed ts hm tool ho⟩
+  exact fun d hd hid =>
+    ⟨h.toolObjects_exposed ts hm tool ho d hd hid, h.toolObjects_nlp ts hm tool ho d hd hid⟩
 
-/-- **`Tool.execute()`'s checks on the caller never fail.** In a reachable state, executing a
-    `Tool` rejects with a `TypeError` for an input that can't be converted or serialized, rejects
-    with `NotFoundError` when the registration it identifies is gone, or runs that registration's
-    execute steps. It never rejects with `NotAllowedError`, and the `NotFoundError` of the
-    exposure check never happens: the caller document is the one whose `getTools()` created the
-    `Tool`, which was allowed to use "tools" and was only given tools exposed to its origin. -/
+/-- **`Tool.execute()`'s exposure check never fails.** In a reachable state, executing a `Tool`
+    rejects for an input that can't be converted or serialized (with a `TypeError`, or a
+    `DataCloneError` when a tool without natural language properties is given an input that
+    can't be cloned), rejects with `NotFoundError` when the registration it identifies is gone,
+    or runs that registration's execute steps. The `NotFoundError` of the exposure check never
+    happens: the caller document is the one whose `ToolSource` listed the `Tool`, and it was
+    only given tools exposed to its origin. -/
 theorem executeTool_outcomes {s : State} (h : Invariant s) {call k : Nat} {tool : ToolObject}
     (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) (x : Input) :
-    (x.serialize = none ∧ (executeTool s call k x).2 = .err .typeError) ∨
+    (x.serialize tool.nlp = none ∧ (executeTool s call k x).2 =
+      .err (if x.converts then serializeError tool.nlp else .typeError)) ∨
     (tool.id ∉ ids s ∧ (executeTool s call k x).2 = .err .notFound) ∨
-    ∃ d ∈ s.tools, ∃ json, d.id = tool.id ∧ x.serialize = some json ∧
-      (executeTool s call k x).2 = completionOutcome (invokeExecuteCallback d x json) := by
-  obtain ⟨hallowed, hexposed⟩ := toolObject_caller h ht
+    ∃ d ∈ s.tools, ∃ value, d.id = tool.id ∧ x.serialize tool.nlp = some value ∧
+      (executeTool s call k x).2 = completionOutcome (invokeExecuteCallback d x value) := by
+  have hexposed := toolObject_caller h ht
   unfold executeTool
-  simp only [ht, hallowed, Bool.not_true, Bool.false_eq_true, ite_false]
-  cases hx : x.serialize with
-  | none => exact .inl ⟨rfl, by split <;> rfl⟩
-  | some json =>
+  simp only [ht]
+  cases hx : x.serialize tool.nlp with
+  | none => exact .inl ⟨rfl, by split <;> simp_all⟩
+  | some value =>
     simp only [Input.converts_of_serialize hx, Bool.not_true, Bool.false_eq_true, ite_false]
     cases hl : lookup s tool.source tool.id with
     | none =>
@@ -1067,10 +993,11 @@ theorem executeTool_outcomes {s : State} (h : Invariant s) {call k : Nat} {tool 
       simp [hdoc, hid] at this
     | some d =>
       obtain ⟨hd, hdoc, hid⟩ := mem_lookup hl
-      have hexp := hexposed d hd hid
+      have hexp := (hexposed d hd hid).1
       rw [hdoc] at hexp
-      refine .inr (.inr ⟨d, hd, json, hid, rfl, ?_⟩)
+      refine .inr (.inr ⟨d, hd, value, hid, rfl, ?_⟩)
       simp [hexp, toolExecuteSteps, hl]
+
 
 /-! ### The exposure check for calls in flight
 
@@ -1106,14 +1033,10 @@ theorem asyncStep_not_exposed {s st : State} (he : Evolves s st) {tool : ToolObj
 /-- A call of an `Op.concurrent` that cannot run the callback of `tool`'s registration through
     another `Tool`: it settled before reaching the tool, or it waits to run `tool` itself. -/
 def NoRun (tool : ToolObject) : Pending → Prop
-  | .settled o => o = .err .notAllowed ∨ o = .err .typeError ∨ o = .err .abort
+  | .settled o => o = .err .typeError ∨ o = .err .dataClone ∨ o = .err .abort
   | .invalid => True
   | .executing t .. => t = tool
   | _ => False
-
-theorem NoRun.since {tool : ToolObject} {p : Pending} (h : NoRun tool p) (n : Nat) :
-    NoRun tool (p.since n) := by
-  cases p <;> simp_all [Pending.since, NoRun]
 
 theorem syncAction_toolObjects (doc : Nat) (s : State) (ps : List Pending) (a : Action) :
     (syncAction doc s ps a).1.toolObjects = s.toolObjects := by
@@ -1121,11 +1044,11 @@ theorem syncAction_toolObjects (doc : Nat) (s : State) (ps : List Pending) (a : 
   | register t sig exp =>
     simp only [syncAction]; split <;> rfl
   | abort g => simp only [syncAction, unregisterBySignal]; split <;> rfl
-  | getTools fo => simp only [syncAction]; repeat' split
-                   all_goals rfl
+  | toolSource target fo sig => simp only [syncAction]; split <;> rfl
   | execute c k x sg => simp only [syncAction]; repeat' split
                         all_goals rfl
   | cancel k => rfl
+
 
 /-- The synchronous part of an action changes the earlier calls only by marking a registration
     aborted or an execution cancelled, so a call that couldn't run another tool still can't. -/
@@ -1147,9 +1070,8 @@ theorem syncAction_keeps (tool : ToolObject) (doc : Nat) (s : State) (ps : List 
       refine ⟨q, rfl, fun hn => ?_⟩
       subst hp
       cases q <;> simp_all [NoRun]
-  | getTools fo =>
-    simp only [syncAction]; repeat' split
-    all_goals exact ⟨rfl, fun j p hp => ⟨p, hp, id⟩⟩
+  | toolSource target fo sig =>
+    simp only [syncAction]; split <;> exact ⟨rfl, fun j p hp => ⟨p, hp, id⟩⟩
   | execute c k x sg =>
     simp only [syncAction]; repeat' split
     all_goals exact ⟨rfl, fun j p hp => ⟨p, hp, id⟩⟩
@@ -1175,23 +1097,23 @@ theorem syncAction_execute_noRun {s : State} {call k : Nat} {tool : ToolObject}
     NoRun tool (syncAction doc s ps (.execute call k x sg)).2.1 := by
   simp only [syncAction, ht]
   repeat' split
-  all_goals simp [NoRun]
+  all_goals first | (simp [NoRun]; done) | (cases tool.nlp <;> simp [NoRun, serializeError])
 
 /-- Every `tool.execute()` of the script ends it unable to run another tool's callback. -/
 theorem syncPhase_noRun {doc : Nat} {T : List (List ToolObject)} {call k : Nat}
     {tool : ToolObject} (ht : (T[call]?).bind (·[k]?) = some tool) (as0 : List Action) :
-    ∀ (as pre : List Action) (s : State) (ps : List Pending) (hist : List State),
+    ∀ (as pre : List Action) (s : State) (ps : List Pending),
       s.toolObjects = T → as0 = pre ++ as → pre.length = ps.length →
       (∀ (j : Nat) (p : Pending) (x : Input) (sg : ExecSignal),
         as0[j]? = some (Action.execute call k x sg) → ps[j]? = some p → NoRun tool p) →
       ∀ (j : Nat) (p : Pending) (x : Input) (sg : ExecSignal),
         as0[j]? = some (Action.execute call k x sg) →
-        (syncPhase doc s ps hist as).2.1[j]? = some p → NoRun tool p := by
+        (syncPhase doc s ps as).2[j]? = some p → NoRun tool p := by
   intro as
   induction as with
-  | nil => intro pre s ps hist _ _ _ hps; simpa [syncPhase] using hps
+  | nil => intro pre s ps _ _ _ hps; simpa [syncPhase] using hps
   | cons a as ih =>
-    intro pre s ps hist hT has hlen hps
+    intro pre s ps hT has hlen hps
     obtain ⟨hlen', hkeep⟩ := syncAction_keeps tool doc s ps a
     rcases hsa : syncAction doc s ps a with ⟨s', p, ps'⟩
     rw [hsa] at hlen' hkeep
@@ -1199,7 +1121,7 @@ theorem syncPhase_noRun {doc : Nat} {T : List (List ToolObject)} {call k : Nat}
     have hT' : s'.toolObjects = T := by
       have := syncAction_toolObjects doc s ps a; rw [hsa] at this; exact this.trans hT
     simp only [syncPhase, hsa]
-    refine ih (pre ++ [a]) s' (ps' ++ [p.since hist.length]) (hist ++ [s]) hT'
+    refine ih (pre ++ [a]) s' (ps' ++ [p]) hT'
       (by simp [has]) (by simp [hlen, hlen']) ?_
     intro j q x sg hj hq
     by_cases hlt : j < ps'.length
@@ -1219,7 +1141,8 @@ theorem syncPhase_noRun {doc : Nat} {T : List (List ToolObject)} {call k : Nat}
         subst ha
         have := syncAction_execute_noRun (hT ▸ ht) doc ps x sg
         rw [hsa] at this
-        exact this.since _
+        exact this
+
 
 /-- The tasks of an `Op.concurrent` settle a `tool.execute()` whose registration is not
     exposed to the caller's origin with `NotFoundError` or `AbortError`. -/
@@ -1328,11 +1251,11 @@ theorem choices_getElem? {α : Type} {L : List (List α)} {picked : List α}
 /-- **A tool never runs for an origin it is not exposed to, even with calls in flight.** If the
     registration a `Tool` identifies is not exposed to the origin of the caller document, the
     one the `Tool` was created for, then an `execute()` on it started from a script in an
-    `Op.concurrent`, together with any
-    other calls (registrations, aborts, `getTools()`, other executions, cancellations), settles
-    in every allowed order with `NotAllowedError`, `TypeError`, `AbortError` or `NotFoundError`.
-    Its queued tool execute steps leave the page unchanged (`asyncStep_not_exposed`), so the
-    tool's `execute` callback never runs there. -/
+    `Op.concurrent`, together with any other calls (registrations, aborts, new `ToolSource`s,
+    other executions, cancellations), settles in every allowed order with `TypeError`,
+    `DataCloneError`, `AbortError` or `NotFoundError`. Its queued tool execute steps leave the
+    page unchanged (`asyncStep_not_exposed`), so the tool's `execute` callback never runs
+    there. -/
 theorem concurrent_not_exposed {s : State} (h : Invariant s) {call k : Nat} {tool : ToolObject}
     (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) (doc : Nat)
     (hnot : ∀ d ∈ s.tools, d.id = tool.id →
@@ -1340,7 +1263,7 @@ theorem concurrent_not_exposed {s : State} (h : Invariant s) {call k : Nat} {too
     (as : List Action) {i : Nat} {x : Input} {sg : ExecSignal}
     (hi : as[i]? = some (.execute call k x sg)) :
     ∀ p ∈ concurrent s as doc, ∀ os, p.2 = .all os → ∀ o, os[i]? = some o →
-      o = .err .notAllowed ∨ o = .err .typeError ∨ o = .err .abort ∨ o = .err .notFound := by
+      o = .err .typeError ∨ o = .err .dataClone ∨ o = .err .abort ∨ o = .err .notFound := by
   have hlt : tool.id < s.nextId := by
     cases hc : s.toolObjects[call]? with
     | none => simp [hc] at ht
@@ -1348,17 +1271,18 @@ theorem concurrent_not_exposed {s : State} (h : Invariant s) {call k : Nat} {too
       simp only [hc, Option.bind_some] at ht
       exact h.toolObjects_issued ts (List.mem_of_getElem? hc) tool (List.mem_of_getElem? ht)
   intro p hp os hos o ho
-  obtain ⟨hiE, -, -⟩ := syncPhase_spec (doc := doc) (ps := []) (hist := []) as h
-  have hnr := syncPhase_noRun (doc := doc) ht as as [] s [] [] rfl rfl rfl (by simp)
+  obtain ⟨hiE, heE⟩ := syncPhase_spec (doc := doc) (ps := []) as h
+  have hnr := syncPhase_noRun (doc := doc) ht as as [] s [] rfl rfl rfl (by simp)
   unfold concurrent at hp
-  rcases hsync : syncPhase doc s [] [] as with ⟨sEnd, ps, hist⟩
-  rw [hsync] at hiE hnr
+  rcases hsync : syncPhase doc s [] as with ⟨sEnd, ps⟩
+  rw [hsync] at hiE heE hnr
   simp only [hsync] at hp
   split at hp
   · simp only [List.mem_singleton] at hp; subst hp; cases hos
   rename_i hnoinv
   simp only [List.mem_flatMap, List.mem_map] at hp
   obtain ⟨order, horder, picked, hpicked, rfl⟩ := hp
+  have horder := (List.mem_filter.mp horder).1
   simp only [Outcome.all.injEq] at hos
   subst hos
   rw [List.getElem?_map] at ho
@@ -1386,7 +1310,7 @@ theorem concurrent_not_exposed {s : State} (h : Invariant s) {call k : Nat} {too
       simp only [callChoices, List.mem_singleton] at hpr
       subst hpr
       rcases hq with hq | hq | hq <;> simp [hq]
-    | readFailed | registered | reading => cases hq
+    | sourceFailed | registered | reading => cases hq
     | invalid =>
       exact absurd (List.any_eq_true.mpr ⟨_, List.mem_of_getElem? hps, rfl⟩) hnoinv
     | executing t x' json c cc =>
@@ -1401,31 +1325,34 @@ theorem concurrent_not_exposed {s : State} (h : Invariant s) {call k : Nat} {too
         t x' json c cc hps
       obtain ⟨o', hlk, hm⟩ := lookup_of_mem ho1
       simp only [hlk, Option.getD_some]
-      have heE : Evolves s sEnd := by
-        have := (syncPhase_spec (doc := doc) (ps := []) (hist := []) as h).2.1
-        rw [hsync] at this; exact this
       rcases asyncPhase_not_exposed hlt hnot order sEnd hiE heE i o' hm x' json c cc hps with
         hr | hr <;> simp [hr]
 
-/-- The spec's `Assert: tool definition's name is tool's name` and `Assert: targetOrigin is same
-    origin with expectedTargetOrigin` in `Tool.execute()`. Once `execute()` on a `Tool` gets
+/-- The spec's `Assert`s in `Tool.execute()` (`tool definition's name is this's name`, `tool
+    definition's natural language properties is non-null if and only if this's has natural
+    language properties is true`, `targetOrigin is same origin with expectedTargetOrigin`), and
+    with the second, the `Assert` in "invoke the execute callback" that the input is a string
+    exactly when the tool has natural language properties. Once `execute()` on a `Tool` gets
     past serializing its input, it either rejects with `NotFoundError` or runs the execute steps
     of a registered tool definition with that `Tool`'s tool id and name, in the document the
-    `Tool`'s `origin` belongs to, so the call runs exactly the registration `getTools()`
-    returned. -/
+    `Tool`'s `origin` belongs to, so the call runs exactly the registration the `ToolSource`
+    listed. -/
 theorem execute_assert_name {s : State} (h : Invariant s) {c k : Nat} {tool : ToolObject}
-    (ht : (s.toolObjects[c]?).bind (·[k]?) = some tool) {x : Input} {json : String}
-    (hx : x.serialize = some json) :
+    (ht : (s.toolObjects[c]?).bind (·[k]?) = some tool) {x : Input} {value : String}
+    (hx : x.serialize tool.nlp = some value) :
     (executeTool s c k x).2 = .err .notFound ∨
     ∃ d ∈ s.tools, d.id = tool.id ∧ d.name = tool.name ∧ docOrigin s d.doc = tool.origin ∧
-      (executeTool s c k x).2 = completionOutcome (invokeExecuteCallback d x json) := by
-  rcases executeTool_outcomes h ht x with ⟨h1, -⟩ | ⟨-, h1⟩ | ⟨d, hd, json', hid, hx', hrun⟩
+      d.properties.isSome = tool.nlp ∧
+      (executeTool s c k x).2 = completionOutcome (invokeExecuteCallback d x value) := by
+  rcases executeTool_outcomes h ht x with ⟨h1, -⟩ | ⟨-, h1⟩ | ⟨d, hd, value', hid, hx', hrun⟩
   · rw [hx] at h1; cases h1
   · exact .inl h1
   · rw [hx] at hx'
     cases hx'
     obtain ⟨hname, hdoc, horig⟩ := toolObject_named h ht hd hid
-    exact .inr ⟨d, hd, hid, hname, by rw [horig, hdoc], hrun⟩
+    exact .inr ⟨d, hd, hid, hname, by rw [horig, hdoc],
+      ((toolObject_caller h ht d hd hid).2).symm, hrun⟩
+
 
 /-! ### Tool ids are never reused
 
@@ -1446,22 +1373,24 @@ theorem Evolves.retired {s t : State} (he : Evolves s t) {n : Nat} (hlt : n < s.
   · exact hn d hd heq
   · exact absurd (heq ▸ hle) (Nat.not_le.mpr hlt)
 
-/-- Executing a `Tool` whose registration is gone fails with `NotFoundError` (or `TypeError`,
-    if the input itself cannot be serialized, or `NotAllowedError`, if the caller may not use
-    "tools"), whatever the page has done since, in every branch. -/
+/-- Executing a `Tool` whose registration is gone fails with `NotFoundError` (or, if the input
+    itself cannot be serialized, `TypeError` or `DataCloneError`), whatever the page has done
+    since, in every branch. -/
 theorem stale_tool_not_found {s : State} (hs : Invariant s) (n : Nat) (hlt : n < s.nextId)
     (hn : n ∉ ids s) (ops : List Op) (p : State × List Outcome) (hp : p ∈ run s ops)
     (c k : Nat) (x : Input) (name : String) (src : Nat) (org : Origin) (realm : Nat)
-    (ht : (p.1.toolObjects[c]?).bind (·[k]?) = some ⟨n, name, src, org, realm⟩) :
+    (nlp : Bool)
+    (ht : (p.1.toolObjects[c]?).bind (·[k]?) = some ⟨n, name, src, org, realm, nlp⟩) :
     (executeTool p.1 c k x).2 = .err .notFound ∨
     (executeTool p.1 c k x).2 = .err .typeError ∨
-    (executeTool p.1 c k x).2 = .err .notAllowed := by
+    (executeTool p.1 c k x).2 = .err .dataClone := by
   have hgone := (run_spec ops hs p hp).2.retired hlt hn
   rcases executeTool_cases ht x with h | h | h | ⟨d, hd, _, hid, -⟩
-  · exact .inr (.inr h)
   · exact .inr (.inl h)
+  · exact .inr (.inr h)
   · exact .inl h
   · exact absurd (List.mem_map.mpr ⟨d, hd, hid⟩) hgone
+
 
 /-! ### Races
 
@@ -1482,15 +1411,15 @@ theorem lookup_none {s : State} {doc id : Nat} (h : ∀ d ∈ s.tools, d.id ≠ 
     `unregistration-execution-race`). Start `execute()` on a `Tool`, then, in the same script,
     abort the signal its tool was registered with and register a new tool, under any name (such
     as the old one). In every allowed order, the `execute()` call does not run anything: it
-    rejects with `NotFoundError` (or before that, with `NotAllowedError` or `TypeError`), and
+    rejects with `NotFoundError` (or before that, with `DataCloneError` or `TypeError`), and
     the other two calls settle as they would have alone. -/
 theorem unregistration_execution_race {s : State} (h : Invariant s) {call k : Nat}
     {tool : ToolObject} (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) {d : ToolDef}
     (hd : d ∈ s.tools) (hid : d.id = tool.id) {g : Nat} (hg : d.signal = some g) (x : Input)
     (t : ToolManagerTool) (doc : Nat) :
-    ∀ p ∈ concurrent s [.execute call k x .none, .abort g, .register t none []] doc,
-      ∃ o, (o = .err .notFound ∨ o = .err .notAllowed ∨ o = .err .typeError) ∧
-        p.2 = .all [o, .ok, (registerTool (unregisterBySignal s g).1 t none [] doc).2] := by
+    ∀ p ∈ concurrent s [.execute call k x .none, .abort g, .register t none {}] doc,
+      ∃ o, (o = .err .notFound ∨ o = .err .dataClone ∨ o = .err .typeError) ∧
+        p.2 = .all [o, .ok, (registerTool (unregisterBySignal s g).1 t none {} doc).2] := by
   have hfresh : g ∉ s.aborted := h.signals_live d hd g hg
   -- After the abort, no tool has the `Tool`'s id, and the new one gets a fresh id.
   have hgone : ∀ d' ∈ (unregisterBySignal s g).1.tools, d'.id ≠ tool.id := by
@@ -1500,70 +1429,64 @@ theorem unregistration_execution_race {s : State} (h : Invariant s) {call k : Na
     subst this
     exact (mem_filter_signal.mp hd').2 hg
   have hlt : tool.id < s.nextId := by rw [← hid]; exact h.ids_issued d hd
-  have hgone' : ∀ d' ∈ (registerTool (unregisterBySignal s g).1 t none [] doc).1.tools,
+  have hgone' : ∀ d' ∈ (registerTool (unregisterBySignal s g).1 t none {} doc).1.tools,
       d'.id ≠ tool.id := by
     intro d' hd' heq
-    rcases (registerTool_evolves _ t none [] doc).tools d' hd' with hd' | hle
+    rcases (registerTool_evolves _ t none {} doc).tools d' hd' with hd' | hle
     · exact hgone d' hd' heq
     · rw [unregisterBySignal_nextId] at hle
       exact absurd (heq ▸ hle) (Nat.not_le.mpr hlt)
   intro p hp
-  have hreg : ∀ s' : State, registerTool s' t none [] doc =
-      match registerToolChecks s' t none [] doc with
-      | some e => (s', .err e) | none => (addTool s' t none [] doc, .ok) := fun _ => rfl
+  have hreg : ∀ s' : State, registerTool s' t none {} doc =
+      match registerToolChecks s' t none {} doc with
+      | some e => (s', .err e) | none => (addTool s' t none {} doc, .ok) := fun _ => rfl
   simp only [concurrent, syncPhase, syncAction, ht] at hp
   by_cases hcv : x.converts = true
-  · by_cases ha : docAllowed s tool.realm = true
-    · cases hx : x.serialize with
+  · cases hx : x.serialize tool.nlp with
+    | none =>
+      simp only [hcv, hx] at hp
+      refine ⟨.err (serializeError tool.nlp), by cases tool.nlp <;> simp [serializeError], ?_⟩
+      cases hc : registerToolChecks (unregisterBySignal s g).1 t none {} doc <;>
+        simp [hc, orders, choices, callChoices, range_three] at hp <;>
+        (obtain ⟨a, ⟨rfl, -⟩, rfl⟩ := hp; simp [hreg, hc])
+    | some value =>
+      refine ⟨.err .notFound, .inl rfl, ?_⟩
+      cases hc : registerToolChecks (unregisterBySignal s g).1 t none {} doc with
+      | some e =>
+        have hl : lookup (unregisterBySignal s g).1 tool.source tool.id = none :=
+          lookup_none hgone
+        simp [hcv, hx, hc, orders, insertEverywhere, choices, callChoices, asyncPhase,
+          asyncStep, keepsQueueOrder, range_three, hl] at hp
+        subst hp; simp [hreg, hc]
       | none =>
-        simp only [hcv, ha, hx] at hp
-        refine ⟨.err .typeError, .inr (.inr rfl), ?_⟩
-        cases hc : registerToolChecks (unregisterBySignal s g).1 t none [] doc <;>
-          simp [hc, orders, choices, callChoices, asyncPhase, Pending.since, range_three] at hp <;>
-          (subst hp; simp [hreg, hc])
-      | some json =>
-        refine ⟨.err .notFound, .inl rfl, ?_⟩
-        cases hc : registerToolChecks (unregisterBySignal s g).1 t none [] doc with
-        | some e =>
-          have hl : lookup (unregisterBySignal s g).1 tool.source tool.id = none :=
-            lookup_none hgone
-          simp [hcv, ha, hx, hc, orders, insertEverywhere, choices, callChoices, asyncPhase,
-            asyncStep, Pending.since, range_three, hl] at hp
-          subst hp; simp [hreg, hc]
-        | none =>
-          have hl : lookup (addTool (unregisterBySignal s g).1 t none [] doc) tool.source
-              tool.id = none := by
-            refine lookup_none fun d' hd' => ?_
-            have := hgone' d'
-            rw [registerTool_of_checks hc] at this
-            exact this hd'
-          simp [hcv, ha, hx, hc, orders, insertEverywhere, choices, callChoices, asyncPhase,
-            asyncStep, Pending.since, range_three, hl] at hp
-          subst hp; simp [hreg, hc]
-    · simp only [hcv, ha] at hp
-      refine ⟨.err .notAllowed, .inr (.inl rfl), ?_⟩
-      cases hc : registerToolChecks (unregisterBySignal s g).1 t none [] doc <;>
-        simp [hc, orders, choices, callChoices, asyncPhase, Pending.since, range_three] at hp <;>
-        (subst hp; simp [hreg, hc])
+        have hl : lookup (addTool (unregisterBySignal s g).1 t none {} doc) tool.source
+            tool.id = none := by
+          refine lookup_none fun d' hd' => ?_
+          have := hgone' d'
+          rw [registerTool_of_checks hc] at this
+          exact this hd'
+        simp [hcv, hx, hc, orders, insertEverywhere, choices, callChoices, asyncPhase,
+          asyncStep, keepsQueueOrder, range_three, hl] at hp
+        subst hp; simp [hreg, hc]
   · simp only [hcv] at hp
     refine ⟨.err .typeError, .inr (.inr rfl), ?_⟩
-    cases hc : registerToolChecks (unregisterBySignal s g).1 t none [] doc <;>
-      simp [hc, orders, choices, callChoices, asyncPhase, Pending.since, range_three] at hp <;>
-      (subst hp; simp [hreg, hc])
+    cases hc : registerToolChecks (unregisterBySignal s g).1 t none {} doc <;>
+      simp [hc, orders, choices, callChoices, range_three] at hp <;>
+      (obtain ⟨a, ⟨rfl, -⟩, rfl⟩ := hp; simp [hreg, hc])
 
 /-- **Aborting an execution** (the `Tool.execute()` `signal` and the note on the race between
     cancellation and the tool's own result). Start `execute()` with a signal and abort it in
     the same script: in every allowed order the call rejects with `AbortError`, whether or not
     the tool runs, once the call got as far as its signal. -/
-theorem cancel_rejects {s : State} (h : Invariant s) {call k : Nat} {tool : ToolObject}
-    (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) {x : Input} {json : String}
-    (hx : x.serialize = some json) (doc : Nat) :
+theorem cancel_rejects {s : State} {call k : Nat} {tool : ToolObject}
+    (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) {x : Input} {value : String}
+    (hx : x.serialize tool.nlp = some value) (doc : Nat) :
     ∀ p ∈ concurrent s [.execute call k x .live, .cancel 0] doc,
       p.2 = .all [.err .abort, .ok] := by
   intro p hp
-  have ha := (toolObject_caller h ht).1
-  simp only [concurrent, syncPhase, syncAction, ht, ha, hx, Input.converts_of_serialize hx] at hp
-  simp [orders, insertEverywhere, choices, callChoices, asyncPhase, asyncStep, Pending.since, range_two] at hp
+  simp only [concurrent, syncPhase, syncAction, ht, hx, Input.converts_of_serialize hx] at hp
+  simp [orders, insertEverywhere, choices, callChoices, asyncPhase, asyncStep, keepsQueueOrder,
+    range_two] at hp
   obtain ⟨-, rfl⟩ := hp
   rfl
 
@@ -1575,107 +1498,191 @@ theorem cancel_rejects {s : State} (h : Invariant s) {call k : Nat} {tool : Tool
 theorem unregisterSelf_completes {s : State} (h : Invariant s) {call k : Nat}
     {tool : ToolObject} (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) {d : ToolDef}
     (hl : lookup s tool.source tool.id = some d) (hb : d.behavior = .unregisterSelf)
-    {g : Nat} (hg : d.signal = some g) {x : Input} {json : String}
-    (hx : x.serialize = some json) :
-    (executeTool s call k x).2 = .result json ∧
+    {g : Nat} (hg : d.signal = some g) {x : Input} {value : String}
+    (hx : x.serialize tool.nlp = some value) :
+    (executeTool s call k x).2 = .result value ∧
     (executeTool s call k x).1.tools = s.tools.filter (·.signal != some g) := by
   obtain ⟨hd, hdoc, hid⟩ := mem_lookup hl
   have hfresh : g ∉ s.aborted := h.signals_live d hd g hg
-  obtain ⟨ha, hexposed⟩ := toolObject_caller h ht
-  have hexp := hexposed d hd hid
+  have hexp := (toolObject_caller h ht d hd hid).1
   rw [hdoc] at hexp
-  simp [executeTool, ht, ha, hx, Input.converts_of_serialize hx, hl, hexp, toolExecuteSteps,
+  simp [executeTool, ht, hx, Input.converts_of_serialize hx, hl, hexp, toolExecuteSteps,
     toolExecuteEffect, callbackEffect, callbackAborts, hb, hg, invokeExecuteCallback,
     callbackResult, completionOutcome, unregisterBySignal_of_fresh hfresh]
 
+/-- **Calls on one document's tools run in the order they were made** (the WebMCP parallel
+    queue). Two `execute()` calls started from one script on tools of the same document have
+    exactly one allowed order for their callbacks, so the operation has exactly one outcome. -/
+theorem same_document_in_order {s : State} {c1 k1 c2 k2 : Nat} {t1 t2 : ToolObject}
+    (h1 : (s.toolObjects[c1]?).bind (·[k1]?) = some t1)
+    (h2 : (s.toolObjects[c2]?).bind (·[k2]?) = some t2) (hsame : t1.source = t2.source)
+    (x1 x2 : Input) (doc : Nat) :
+    ∃ p, concurrent s [.execute c1 k1 x1 .none, .execute c2 k2 x2 .none] doc = [p] := by
+  cases hc1 : x1.converts <;> cases hs1 : x1.serialize t1.nlp <;>
+    cases hc2 : x2.converts <;> cases hs2 : x2.serialize t2.nlp <;>
+    simp [concurrent, syncPhase, syncAction, h1, h2, hc1, hs1, hc2, hs2, orders,
+      insertEverywhere, choices, callChoices, asyncPhase, keepsQueueOrder, targetOf, range_two,
+      hsame, List.filter]
+
 /-! ### `waitForToolsUntil()` -/
 
-/-- `waitForToolsUntil()` doesn't change what any later `getTools()` returns, from any document:
-    the pending tool readiness count is only read by observations. -/
-theorem waitForToolsUntil_getTools (s : State) (arg : ReadinessArg) (doc : Nat)
-    (fo : List OriginArg) (caller : Nat) :
-    (getTools (waitForToolsUntil s arg doc).1 fo caller).2 = (getTools s fo caller).2 := by
+/-- `waitForToolsUntil()` doesn't change what any `ToolSource` lists, in any document: the
+    pending tool readiness count is only read by observations. -/
+theorem waitForToolsUntil_toolSource (s : State) (arg : ReadinessArg) (doc : Nat)
+    (src : Source) :
+    (readSource (waitForToolsUntil s arg doc).1 src).2 = (readSource s src).2 := by
   obtain ⟨r, hr⟩ := waitForToolsUntil_state s arg doc
   rw [hr]
-  simp only [getTools, discover, requested, docAllowed, docOrigin]
-  by_cases hc : (Option.map (fun x => x.allowed) s.docs[caller]?).getD false = true <;>
-    simp only [hc] <;> cases parseOrigins fo <;> rfl
+  rfl
 
-/-- In a document not allowed to use "tools", `waitForToolsUntil()` throws: a `TypeError` with
-    no argument, otherwise a `NotAllowedError`, and then a rejected promise it was passed is
-    reported as unhandled. It never marks the document's tools as not ready. -/
-theorem waitForToolsUntil_not_allowed {s : State} {doc : Nat} (ha : docAllowed s doc = false)
-    (arg : ReadinessArg) :
-    (waitForToolsUntil s arg doc).1 = s ∧
-    (waitForToolsUntil s arg doc).2 =
-      if arg = .missing then .threw .typeError false
-      else .threw .notAllowed (arg == .rejected) := by
-  cases arg <;> simp [waitForToolsUntil, ha]
+/-- `waitForToolsUntil()` is gated by nothing: with an argument it returns, in every document,
+    and without one Web IDL throws a `TypeError`. -/
+theorem waitForToolsUntil_outcome (s : State) (arg : ReadinessArg) (doc : Nat) :
+    (waitForToolsUntil s arg doc).2 = if arg = .missing then .threw .typeError else .returned := by
+  cases arg <;> simp [waitForToolsUntil]
 
 /-- A promise that never settles marks its own document's tools as not ready, and no other
     document's; one that settles leaves every document's tools ready state as it was. (The
     implementation-defined timeout that would later mark them ready again is not modelled.) -/
-theorem waitForToolsUntil_toolsReady {s : State} {doc : Nat} (ha : docAllowed s doc = true)
-    (arg : ReadinessArg) (other : Nat) :
+theorem waitForToolsUntil_toolsReady (s : State) (doc : Nat) (arg : ReadinessArg) (other : Nat) :
     toolsReady (waitForToolsUntil s arg doc).1 other =
       if arg = .pending then toolsReady s other && other != doc else toolsReady s other := by
-  cases arg <;> simp [waitForToolsUntil, ha, toolsReady] <;>
+  cases arg <;> simp [waitForToolsUntil, toolsReady] <;>
     by_cases ho : other = doc <;> simp [ho]
+
+/-! ### Exposure to the browser agent -/
+
+/-- A tool registered without `naturalLanguageProperties` is never exposed to the browser
+    agent. -/
+theorem agent_needs_properties (s : State) {d : ToolDef} (h : d.properties = none) :
+    exposedToBrowserAgent s d = false := by
+  simp [exposedToBrowserAgent, h]
+
+/-- No tool of a document that is not allowed to use "tool-composition" is exposed to the
+    browser agent, whatever it was registered with. -/
+theorem agent_needs_policy {s : State} {d : ToolDef} (h : docAllowed s d.doc = false) :
+    exposedToBrowserAgent s d = false := by
+  simp [exposedToBrowserAgent, h]
+
+/-- Registered with `composedUnderAncestorOrigins: ["*"]`, a tool is exposed to the browser
+    agent exactly when it has natural language properties and its document is allowed to use
+    "tool-composition": its ancestors don't matter. -/
+theorem agent_any {s : State} {d : ToolDef} (h : d.composition = .any) :
+    exposedToBrowserAgent s d = (d.properties.isSome && docAllowed s d.doc) := by
+  simp [exposedToBrowserAgent, h]
+
+/-- **By default a tool is only composed with its own origin.** A tool registered without
+    `composedUnderAncestorOrigins` that is exposed to the browser agent is in a document whose
+    ancestors are all same origin with it. -/
+theorem agent_default_same_origin {s : State} {t : ToolManagerTool} {sig : Option Nat}
+    {exposedTo : List OriginArg} {doc : Nat}
+    (h : exposedToBrowserAgent s (newTool s t sig { exposedToOrigins := exposedTo } doc) = true) :
+    ∀ a ∈ ancestors s doc, docOrigin s a = docOrigin s doc := by
+  simp only [exposedToBrowserAgent, newTool, parseComposition, parseOrigins] at h
+  simp only [Bool.and_eq_true] at h
+  intro a ha
+  have := List.all_eq_true.mp h.2 a ha
+  simpa using this
 
 end WebMCP
 
 -- Fail the build if any theorem above comes to rest on `sorry` or an extra axiom.
+
 /-- info: 'WebMCP.reachable_invariant' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.reachable_invariant
-/-- info: 'WebMCP.getTools_names_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms WebMCP.getTools_names_unique
-/-- info: 'WebMCP.getTools_sorted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms WebMCP.getTools_sorted
-/-- info: 'WebMCP.registerTool_then_getTools' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms WebMCP.registerTool_then_getTools
+
+/-- info: 'WebMCP.toolSource_names_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.toolSource_names_unique
+
+/-- info: 'WebMCP.toolSource_sorted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.toolSource_sorted
+
+/-- info: 'WebMCP.registerTool_then_toolSource' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.registerTool_then_toolSource
+
 /-- info: 'WebMCP.registerTool_assert_signal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.registerTool_assert_signal
+
 /-- info: 'WebMCP.unregister_assert_exists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.unregister_assert_exists
+
 /-- info: 'WebMCP.unregisterBySignal_tools' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.unregisterBySignal_tools
+
 /-- info: 'WebMCP.execute_assert_name' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.execute_assert_name
+
 /-- info: 'WebMCP.stale_tool_not_found' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.stale_tool_not_found
+
 /-- info: 'WebMCP.registerTool_err_state' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.registerTool_err_state
-/-- info: 'WebMCP.getTools_exposed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms WebMCP.getTools_exposed
-/-- info: 'WebMCP.getTools_same_origin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms WebMCP.getTools_same_origin
-/-- info: 'WebMCP.getTools_not_from_disallowed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms WebMCP.getTools_not_from_disallowed
+
+/-- info: 'WebMCP.toolSource_exposed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.toolSource_exposed
+
+/-- info: 'WebMCP.toolSource_same_origin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.toolSource_same_origin
+
+/-- info: 'WebMCP.toolSource_aborted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.toolSource_aborted
+
+/-- info: 'WebMCP.readTools_stopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.readTools_stopped
+
 /-- info: 'WebMCP.executeTool_not_exposed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.executeTool_not_exposed
+
 /-- info: 'WebMCP.unregistration_execution_race' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.unregistration_execution_race
+
 /-- info: 'WebMCP.cancel_rejects' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.cancel_rejects
+
 /-- info: 'WebMCP.unregisterSelf_completes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.unregisterSelf_completes
+
+/-- info: 'WebMCP.same_document_in_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.same_document_in_order
+
 /-- info: 'WebMCP.step_deterministic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.step_deterministic
+
 /-- info: 'WebMCP.concurrent_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.concurrent_spec
+
 /-- info: 'WebMCP.executeTool_cases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.executeTool_cases
+
 /-- info: 'WebMCP.registerToolChecks_eq_none' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.registerToolChecks_eq_none
+
 /-- info: 'WebMCP.concurrent_not_exposed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.concurrent_not_exposed
+
 /-- info: 'WebMCP.asyncStep_not_exposed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.asyncStep_not_exposed
-/-- info: 'WebMCP.waitForToolsUntil_getTools' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms WebMCP.waitForToolsUntil_getTools
-/-- info: 'WebMCP.waitForToolsUntil_not_allowed' depends on axioms: [propext] -/
-#guard_msgs in #print axioms WebMCP.waitForToolsUntil_not_allowed
+
+/-- info: 'WebMCP.waitForToolsUntil_toolSource' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.waitForToolsUntil_toolSource
+
+/-- info: 'WebMCP.waitForToolsUntil_outcome' depends on axioms: [propext] -/
+#guard_msgs in #print axioms WebMCP.waitForToolsUntil_outcome
+
 /-- info: 'WebMCP.waitForToolsUntil_toolsReady' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.waitForToolsUntil_toolsReady
+
 /-- info: 'WebMCP.executeTool_outcomes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms WebMCP.executeTool_outcomes
+
+/-- info: 'WebMCP.agent_needs_properties' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.agent_needs_properties
+
+/-- info: 'WebMCP.agent_needs_policy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.agent_needs_policy
+
+/-- info: 'WebMCP.agent_any' depends on axioms: [propext] -/
+#guard_msgs in #print axioms WebMCP.agent_any
+
+/-- info: 'WebMCP.agent_default_same_origin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms WebMCP.agent_default_same_origin
