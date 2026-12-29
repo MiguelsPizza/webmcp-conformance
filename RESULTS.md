@@ -1,5 +1,26 @@
 # Results
 
+## Spec 33c77fa
+
+The model is at spec 33c77fa (2026-12-23): `window.toolManager`, `ToolSource` in place of `getTools()`, results through JSON or structured clone, `ToolExecutionError`, and no permissions-policy gate on the API. The corpus `corpus/spec-33c77fa.json` has 1,000 sequences and 7,082 calls.
+
+| Implementation | Result | Source |
+|---|---|---|
+| Polyfill 0.2.2 updated to this draft (fc01be6, not merged yet) | Agrees on 6,825 of the 6,885 calls compared. The other 60 are the input schema rule below | generated: [replay](results/polyfill-33c77fa-fc01be6.json), 2026-12-29, Playwright's Chromium 159.0.8154.112 |
+| Chromium | Not run. Playwright's bundled Chromium 159 has no `ToolSource` | |
+
+1. **`inputSchema` must have `"type": "object"` at its root.** The polyfill rejects any other `inputSchema` with `TypeError`; the corpus has ones whose `toJSON()` returns `[]`. The draft's "serialize a tool schema" only asks for JSON that is an object or an array. Chromium and WPT do what the polyfill does, following MCP, and the polyfill's TESTING.md lists it. *Possibly a spec issue.* Repro: [`input-schema-type-object`](repros/input-schema-type-object.json). Expected as `polyfill-input-schema-type-object` (45 calls; the tool isn't registered, so the trace's comparison ends there) and `polyfill-input-schema-type-object-first` (15 calls where the draft rejects anyway, with the `AbortError` or `SecurityError` it checks after the schemas).
+2. **Aborting `execute()`'s signal stops the tool's callback.** The draft rejects the promise with `AbortError`, but the queued "tool execute steps" still run the callback. The polyfill skips it, and its TESTING.md lists that. It shows only through what the callback does. The corpus doesn't hit it; the repro does. *Implementation bug*, known. Repro: [`cancel-skips-callback`](repros/cancel-skips-callback.json). Expected as `polyfill-cancel-skips-callback`.
+3. **`registerTool()`'s options.** The draft's text takes `signal`, `exposedToOrigins` and `composedUnderAncestorOrigins` in a second argument. Chromium, WPT and the polyfill read them from the tool ([webmcp#441](https://github.com/webmachinelearning/webmcp/issues/441)). The harness passes them both ways, so no call counts against this.
+
+Everything else agrees: validation order, the members a `Tool` exposes, which frames' tools a `ToolSource` lists for each `fromOrigins`, `SecurityError` and `InvalidStateError` from the constructor, the exposure check in `execute()`, JSON and cloned results, `ToolExecutionError`, stale `Tool`s, and calls in flight together (110 of the 743 `concurrent` operations have several allowed outcomes).
+
+The exported WPT tests for these repros are in [`wpt-export/`](wpt-export/README.md).
+
+## Earlier runs
+
+Everything below is from the old API (`document.modelContext.registerTool()`, `getTools()`, `executeTool()`), kept as a record. The repros it links have since been rewritten for the current API, and the two about the "tools" permissions policy are gone with the policy check.
+
 Model at spec 14b6d53. Every target ran the recorded corpus `corpus/spec-14b6d53.json` (1,000 sequences and 6,146 calls; 489 sequences make calls outside the top-level document of the five-document frame tree, and 450 have calls in flight together) with `--replay`. The polyfill and Playwright's Chromium also ran 1,000 fresh traces live (seed 1), with shrinking; those live runs predate the frame tree and `concurrent` operations, so they cover one document only. Traces are the shortest or shrunk repros the harness found. Each finding below has a minimal repro in [`repros/`](repros).
 
 Rows marked *generated* come from the results files in [`results/`](results), written by the harness with Playwright 1.63.0 (replays on 2026-11-23, live runs on 2026-11-22):
@@ -34,7 +55,7 @@ Added 2026-11-27 for spec 47e2b99 ([#373](https://github.com/webmachinelearning/
 | Polyfill 0.2.1, main (df7983e), with PR #30 merged | Same as PR #31 | generated: [replay](results/polyfill-main-df7983e.json) |
 | Chromium 157.0.8103.78 | No `waitForToolsUntil()` yet, expected as `chromium-157-no-waitForToolsUntil` | replayed, not saved |
 
-**In a cross-origin frame without "tools", `waitForToolsUntil()` returns instead of throwing** (PR #30 and #31). The spec throws `NotAllowedError`, and since nothing then reacts to the promise, a rejected one is reported as unhandled. The polyfill's method is synchronous and it only learns a cross-origin frame's policy by asking the parent, so it throws only when it can tell locally. Its TESTING.md already lists this. Everything else matches: `TypeError` with no argument in every frame, and no unhandled rejection when the call returns. The frame tree has no same-origin frame that isn't allowed, so the polyfill's own `NotAllowedError` path isn't exercised. *Implementation bug*, known. Repro: [`waitForToolsUntil-cross-origin-policy`](repros/waitForToolsUntil-cross-origin-policy.json). Expected as `polyfill-waitForToolsUntil-cross-origin-policy`.
+**In a cross-origin frame without "tools", `waitForToolsUntil()` returns instead of throwing** (PR #30 and #31). The spec throws `NotAllowedError`, and since nothing then reacts to the promise, a rejected one is reported as unhandled. The polyfill's method is synchronous and it only learns a cross-origin frame's policy by asking the parent, so it throws only when it can tell locally. Its TESTING.md already lists this. Everything else matches: `TypeError` with no argument in every frame, and no unhandled rejection when the call returns. The frame tree has no same-origin frame that isn't allowed, so the polyfill's own `NotAllowedError` path isn't exercised. *Implementation bug*, known. Expected as `polyfill-waitForToolsUntil-cross-origin-policy`.
 
 PR #31 also rejects tool descriptions that are only ASCII whitespace. That follows the open spec PR [#393](https://github.com/webmachinelearning/webmcp/pull/393), not the current spec, so the model still accepts them. The corpus has no whitespace-only descriptions, so it doesn't show up there; a hand-made trace with `" \t\n"` does.
 
@@ -42,7 +63,7 @@ PR #31 also rejects tool descriptions that are only ASCII whitespace. That follo
 
 1. **`getTools()` returns dictionaries, not `Tool` objects.** Absent `inputSchema`, `outputSchema` and `annotations` come back `undefined` where a `Tool` exposes `null`. *Lagging the spec* ([#348](https://github.com/webmachinelearning/webmcp/pull/348)), fixed by PR #25. Repro: [`absent-members-null`](repros/absent-members-null.json). Listed in [`expectations/polyfill.json`](expectations/polyfill.json) for versions below 0.2.0, so the run goes on to find the next one.
 2. **Stale handle runs the re-registered tool.** Register `a` with a signal, take it from `getTools()`, abort, register a new `a`, then execute the old `Tool`. The spec rejects with `NotFoundError`, but the polyfill runs the new tool, because it looks tools up by name. *Lagging the spec* (#348), fixed by PR #25. Repro: [`stale-handle`](repros/stale-handle.json). It's rare in random traces: 3 corpus traces, and none of the 1,000 live ones. The same happens when `executeTool()` is started and the tool is unregistered and re-registered in the same script.
-3. **Permissions policy is checked after the arguments** (main and PR #25). In a frame whose `<iframe>` doesn't delegate "tools", `registerTool()` with an invalid name, description, schema or `exposedTo`, or an aborted signal, rejects with that argument's error. The spec checks "allowed to use" right after Web IDL conversion and rejects with `NotAllowedError`. Chromium 157 agrees with the spec. *Implementation bug.* Repro: [`policy-checked-after-arguments`](repros/policy-checked-after-arguments.json). Expected as `polyfill-policy-checked-after-arguments` (21 calls).
+3. **Permissions policy is checked after the arguments** (main and PR #25). In a frame whose `<iframe>` doesn't delegate "tools", `registerTool()` with an invalid name, description, schema or `exposedTo`, or an aborted signal, rejects with that argument's error. The spec checks "allowed to use" right after Web IDL conversion and rejects with `NotAllowedError`. Chromium 157 agrees with the spec. *Implementation bug.* Expected as `polyfill-policy-checked-after-arguments` (21 calls).
 4. **Duplicate names are found too late within one script** (main and PR #25). The spec adds a tool to the tool map before `registerTool()` returns, so a second registration with the same name from the same script rejects with `InvalidStateError`. The polyfill finds the duplicate only later, so its signal check or schema serialization rejects first, with `AbortError` or `TypeError`. Awaiting each call hides it. Chromium 157 agrees with the spec. *Implementation bug.* Repro: [`duplicate-name-checked-late`](repros/duplicate-name-checked-late.json). Expected as `polyfill-duplicate-name-checked-late` (2 calls).
 5. **Aborting `executeTool()`'s signal stops the tool's callback** (main and PR #25). The spec rejects the promise with `AbortError` and cancels in parallel, but nothing stops the queued "tool execute steps", so in every order the spec allows, the callback still runs. Chromium 157 runs it. It shows only through what the callback does: in the repro the callback unregisters its own tool, so the last `getTools()` shows whether it ran. *Possibly a spec issue*: the spec may not mean the callback to run. Repro: [`cancel-skips-callback`](repros/cancel-skips-callback.json). The states differ afterwards, so the expectation `polyfill-cancel-skips-callback` has `stop`, ending the trace's comparison (2 corpus traces in main, none in PR #25).
 
@@ -88,7 +109,7 @@ Each file in [`repros/`](repros) is one minimal trace in the corpus format, with
 ```
 $ node harness/run.cjs <target> --replay repros/stale-handle.json
 $ node -e 'console.log(JSON.stringify(require("./repros/stale-handle.json").traces[0].ops))' | .lake/build/bin/oracle
-["ok","tools:a||d|null|null|null","ok","ok","err:NotFoundError"]
+["ok","tools:a||d|{\"type\":\"object\"}|{\"type\":\"object\"}|null","ok","ok","err:NotFoundError"]
 ```
 
-`lake test` checks that every repro's recorded outcomes are still the model's. In a trace, `call` and `index` pick the `Tool` by which `getTools()` call returned it and its position in that list. The repros with frames or `concurrent` operations (`policy-checked-after-arguments`, `duplicate-name-checked-late`, `cancel-skips-callback`) have no WPT export, since `tools/export-wpt.cjs` writes single-document tests only.
+`lake test` checks that every repro's recorded outcomes are still the model's. The trace format is in [`corpus/README.md`](corpus/README.md). The repros with `concurrent` operations (`duplicate-name-checked-late`, `cancel-skips-callback`) have no WPT export, since `tools/export-wpt.cjs` writes single-document tests of awaited calls only.

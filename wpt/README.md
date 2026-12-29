@@ -2,6 +2,8 @@
 
 The official conformance suite for WebMCP is [`webmcp/`](https://github.com/web-platform-tests/wpt/tree/e00a7b14e8e3d9c04933e29ed247baf76c60706e/webmcp) in web-platform-tests (WPT). This directory scores the Lean model against it, the way [EvmYul](https://github.com/NethermindEth/EVMYulLean) scores its EVM model against `ethereum/tests`: each WPT subtest the model can speak to is translated into an oracle trace, and the model's outcome is compared with what the WPT assertion expects.
 
+**This score is from the model of the old API.** The draft has since replaced `getTools()` with `ToolSource` (`33c77fa`), and WPT hasn't caught up with it. The translated traces below use `getTools()`, which the current oracle no longer reads, so the scorer doesn't run against the current model.
+
 - WPT: [`e00a7b14e8e3d9c04933e29ed247baf76c60706e`](https://github.com/web-platform-tests/wpt/tree/e00a7b14e8e3d9c04933e29ed247baf76c60706e/webmcp) (2026-11-22), sparse checkout of `webmcp/`
 - Spec: webmachinelearning/webmcp at `14b6d53`, the commit the model reflects (`spec/anchors.json`)
 - Translation: [`cases.json`](cases.json), written out by [`translate.cjs`](translate.cjs), which holds the hand translation as code. Scorer: [`tools/wpt-score.cjs`](../tools/wpt-score.cjs)

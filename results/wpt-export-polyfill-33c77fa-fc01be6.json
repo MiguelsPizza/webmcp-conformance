@@ -1,0 +1,150 @@
+{
+  "target": "polyfill:pf/dist/polyfill.js",
+  "browser": "159.0.8154.112",
+  "date": "2026-12-29T20:10:44.304Z",
+  "results": [
+    {
+      "file": "361-empty-string-result.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "A tool resolving with \"\" gives execute() the empty string.",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    },
+    {
+      "file": "361-string-result.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "A tool that has naturalLanguageProperties and resolves with the string \"hi\" gives execute() that string: the result is what the callback returned after a round trip through JSON.",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    },
+    {
+      "file": "361-undefined-result.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "A tool that has naturalLanguageProperties and resolves with undefined gives execute() null: undefined has no JSON serialization, and the spec uses null for it.",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    },
+    {
+      "file": "absent-members-null.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "A Tool for a tool registered without naturalLanguageProperties exposes its title, description, inputSchema, outputSchema and annotations as null or the empty string, not undefined.",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    },
+    {
+      "file": "dataerror-non-object-input.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "Input whose JSON serialization is not an object (here an object whose toJSON() returns 5) makes execute() reject with TypeError.",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    },
+    {
+      "file": "input-schema-type-object.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": false,
+      "tests": [
+        {
+          "name": "registerTool() accepts any inputSchema that serializes to a JSON object or array, here one whose toJSON() returns []. The draft doesn't ask for \"type\": \"object\" at its root.",
+          "status": "FAIL",
+          "message": "promise_test: Unhandled rejection with value: object \"TypeError: inputSchema must serialize with \"type\": \"object\" at its root\""
+        }
+      ]
+    },
+    {
+      "file": "outputschema-annotations-exposed.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "A Tool exposes the outputSchema it was registered with, and annotations with every hint it wasn't given as \"unknown\".",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    },
+    {
+      "file": "outputschema-validated.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "registerTool() rejects with TypeError when outputSchema can't be serialized to JSON, as it does for inputSchema.",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    },
+    {
+      "file": "stale-handle.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "A Tool taken from a ToolSource whose registration was aborted must not run the tool that later reuses its name.",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    },
+    {
+      "file": "unknownerror-rejected-callback.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "A tool whose callback rejects makes execute() reject with a ToolExecutionError.",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    },
+    {
+      "file": "unknownerror-unregistered-tool.https.html",
+      "harness": "OK",
+      "harnessMessage": null,
+      "passed": true,
+      "tests": [
+        {
+          "name": "Executing a Tool whose registration was aborted rejects with NotFoundError.",
+          "status": "PASS",
+          "message": null
+        }
+      ]
+    }
+  ]
+}

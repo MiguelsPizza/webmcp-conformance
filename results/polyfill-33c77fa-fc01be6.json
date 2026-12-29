@@ -1,0 +1,46 @@
+{
+  "target": "polyfill:pf/dist/polyfill.js",
+  "implementation": {
+    "kind": "polyfill",
+    "path": "pf/dist/polyfill.js",
+    "package": "@w3c/webmcp-polyfill",
+    "version": "0.2.2",
+    "commit": "fc01be6a99d6ebb39baf2529fe4d697097e39053",
+    "remote": "https://github.com/webmachinelearning/webmcp-polyfill"
+  },
+  "browser": {
+    "name": "chromium",
+    "version": "159.0.8154.112",
+    "playwright": "1.63.0"
+  },
+  "spec": "33c77fa",
+  "corpus": {
+    "file": "corpus/spec-33c77fa.json",
+    "spec": "33c77fa",
+    "seed": 7,
+    "traces": 1000
+  },
+  "date": "2026-12-29T20:12:25.429Z",
+  "expectations": {
+    "file": "expectations/polyfill.json",
+    "applied": [
+      "polyfill-input-schema-type-object",
+      "polyfill-input-schema-type-object-first",
+      "polyfill-cancel-skips-callback"
+    ],
+    "skipped": []
+  },
+  "counts": {
+    "traces": 1000,
+    "calls": 7082,
+    "compared": 6885,
+    "agree": 6825,
+    "expected": {
+      "polyfill-input-schema-type-object": 45,
+      "polyfill-input-schema-type-object-first": 15,
+      "polyfill-cancel-skips-callback": 0
+    },
+    "unexpected": 0
+  },
+  "unexpected": []
+}

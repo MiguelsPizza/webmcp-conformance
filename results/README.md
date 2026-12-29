@@ -10,6 +10,11 @@ Written by `node harness/run.cjs <target> ... --results results/<label>.json`. E
 
 | File | Target | Run |
 |---|---|---|
+| [`polyfill-33c77fa-fc01be6.json`](polyfill-33c77fa-fc01be6.json) | polyfill updated to spec 33c77fa (not merged yet) | corpus replay at spec 33c77fa |
+The rest are runs of the old `document.modelContext` API, at spec 14b6d53 and 7567116:
+
+| File | Target | Run |
+|---|---|---|
 | [`polyfill-pr25-63ddbfd.json`](polyfill-pr25-63ddbfd.json) | polyfill PR #25 head | corpus replay (frames and calls in flight included) |
 | [`polyfill-pr25-63ddbfd-live.json`](polyfill-pr25-63ddbfd-live.json) | polyfill PR #25 head | 1,000 live traces, seed 1, single document (from before the frame tree) |
 | [`polyfill-main-4c01562.json`](polyfill-main-4c01562.json) | polyfill main | corpus replay (frames and calls in flight included) |
