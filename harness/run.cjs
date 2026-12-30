@@ -142,11 +142,17 @@ const COMMON_NAMES = ["a", "b", "c"];
 const OTHER_NAMES = ["tool.x", "t-1", "B", "_", "123"];
 const EDGE_NAMES = ["", "has space", "x".repeat(128), "x".repeat(129), "x".repeat(127) + "!",
   "ünï", "é", "Ａ", "ı", "a/b", "a\tb"];
-const SCHEMAS = [[4, "absent"], [3, "object"], [1, "viaToJSON"], [0.4, "unserializable"], [0.3, "nonObject"]];
+// Mostly schemas that register; the rest fail Web IDL conversion (absent, nonObject) or
+// "serialize a tool schema" (unserializable, toJSONNumber, toJSONNull).
+const SCHEMAS = [[5, "object"], [1.5, "viaToJSON"], [0.4, "toJSONArray"], [0.3, "absent"],
+  [0.3, "unserializable"], [0.2, "nonObject"], [0.3, "toJSONNumber"], [0.2, "toJSONNull"]];
 const BEHAVIORS = ["echo", "echo", "keys", "reject", "throwSync", "returnUndefined", "returnText",
-  "returnEmpty", "returnNull", "returnNumber", "returnCyclic", "unregisterSelf", "unregisterSelf"];
-const ANNOTATIONS = [[5, null], [1, {}], [1, { readOnlyHint: true }],
-  [1, { consequentialHint: true, debugging: true }]];
+  "returnEmpty", "returnNull", "returnNumber", "returnCyclic", "returnFunction", "unregisterSelf",
+  "unregisterSelf", "unregisterSelf", "unregisterSelf"];
+// The last one has a hint that is not one of its enumeration's values.
+const ANNOTATIONS = [[5, null], [1, {}], [1, { effectHint: "none" }],
+  [1, { effectHint: "consequential", audienceHint: "developer" }], [0.5, { outputTrustHint: "untrusted" }],
+  [0.3, { effectHint: "readOnly" }]];
 
 function genTool(r) {
   return {
@@ -161,7 +167,8 @@ function genTool(r) {
 }
 
 // The frame tree the harness serves, in tree order; it must match `harnessDocs` in
-// WebMCP/Model.lean. Origins 0-2 are served locally (ORIGINS below); origin 3 has no document.
+// WebMCP/Model.lean. `allow` is whether the <iframe> delegates "tool-composition". Origins 0-2 are
+// served locally (ORIGINS below); origin 3 has no document.
 const DOCS = [
   { origin: 0, parent: null, allow: false },
   { origin: 0, parent: 0, allow: false },
@@ -169,7 +176,7 @@ const DOCS = [
   { origin: 1, parent: 0, allow: true },
   { origin: 1, parent: 0, allow: false },
 ];
-// Registration signals belong to the document that uses them: signal n lives in document n/3.
+// Signals belong to the document that uses them: signal n lives in document n/3.
 const SIGNALS_PER_DOC = 3;
 const sameOrigin = (d) => DOCS.flatMap((x, i) => (x.origin === DOCS[d].origin ? [i] : []));
 // In a multi-document trace, most operations still run in the top-level document.
@@ -178,8 +185,22 @@ const genOrigins = (r, multi) => {
   if (r() < (multi ? 0.6 : 0.9)) return [];
   const n = 1 + Math.floor(r() * 2);
   return Array.from({ length: n }, () => choose(r, [[3, `origin:${Math.floor(r() * 4)}`],
-    [1, `path:${Math.floor(r() * 3)}`], [0.3, "invalid"], [0.3, "insecure"]]));
+    [1, `path:${Math.floor(r() * 3)}`], [0.3, "invalid"], [0.3, "insecure"], [0.2, "star"]]));
 };
+// registerTool()'s options: exposedToOrigins, and now and then composedUnderAncestorOrigins.
+const genExposure = (r, multi) => {
+  const exposure = { exposedToOrigins: genOrigins(r, multi) };
+  if (r() < 0.15) {
+    exposure.composedUnderAncestorOrigins = choose(r, [[3, ["star"]], [2, [`origin:${Math.floor(r() * 4)}`]],
+      [1, ["star", "origin:0"]], [1, ["insecure"]], [1, []]]);
+  }
+  return exposure;
+};
+// The window a ToolSource is made for: mostly the document's own or another of the frame tree, and
+// now and then (DOCS.length) one whose browsing context was discarded.
+const genTarget = (r, multi, doc) =>
+  multi ? choose(r, [[5, doc], [5, Math.floor(r() * DOCS.length)], [0.5, DOCS.length]])
+    : r() < 0.95 ? 0 : DOCS.length;
 
 function genTrace(r) {
   const ops = [];
@@ -187,24 +208,41 @@ function genTrace(r) {
   // Half the traces stay in the top-level document, so single-document behaviour stays as well
   // covered as before frames were modelled; the other half spread over the frame tree.
   const multi = r() < 0.5;
+  // One trace in ten opens with the makings of a race: a tool whose callback aborts its own
+  // registration signal, called in the same script as a registration with that signal. The task
+  // that resolves the registration and the callback may run in either order.
+  if (r() < 0.1) {
+    const plain = { title: null, description: "d", inputSchema: "object", outputSchema: "object", annotations: null };
+    const [first, second] = r() < 0.5 ? ["a", "b"] : ["b", "c"];
+    ops.push({ op: "register", name: first, ...plain, behavior: "unregisterSelf", signal: 0, exposedToOrigins: [], doc: 0 },
+      { op: "toolSource", target: 0, fromOrigins: [], signal: null, doc: 0 },
+      { op: "concurrent", actions: [
+        { act: "execute", pending: true, input: "obj:1", rc: 0, ri: 0, signal: "none" },
+        { act: "register", name: second, ...plain, behavior: pick(r, BEHAVIORS), signal: null, exposedToOrigins: [], aim: 0 },
+      ], doc: 0 });
+  }
   for (let i = 0; i < len; i++) {
     const k = r();
     const doc = multi ? genDoc(r) : 0;
     const signal = () => SIGNALS_PER_DOC * doc + Math.floor(r() * SIGNALS_PER_DOC);
     const input = () => {
       const n = Math.floor(r() * 10);
-      return choose(r, [[8, `obj:${n}`], [1, "omitted"], [1, `fn:${n}`], [0.6, "toJSONNumber"],
-        [0.6, "cyclic"]]);
+      return choose(r, [[7, `obj:${n}`], [0.8, "omitted"], [0.4, "undefined"], [0.8, `fn:${n}`],
+        [0.6, "toJSONArray"], [0.5, "toJSONNumber"], [0.4, "toJSONNull"], [0.4, "null"],
+        [0.5, "cyclic"]]);
     };
     if (k < 0.3) {
       ops.push({ op: "register", ...genTool(r), signal: r() < 0.5 ? signal() : null,
-        exposedTo: genOrigins(r, multi), doc });
+        ...genExposure(r, multi), doc });
     } else if (k < 0.33) {
-      ops.push({ op: "registerAbortSync", ...genTool(r), signal: signal(), exposedTo: genOrigins(r, multi), doc });
+      ops.push({ op: "registerAbortSync", ...genTool(r), signal: signal(), ...genExposure(r, multi), doc });
     } else if (k < 0.4) {
       ops.push({ op: "abort", signal: signal() });
-    } else if (k < 0.58) {
-      ops.push({ op: "getTools", fromOrigins: genOrigins(r, multi), doc });
+    } else if (k < 0.54) {
+      ops.push({ op: "toolSource", target: genTarget(r, multi, doc), fromOrigins: genOrigins(r, multi),
+        signal: r() < 0.15 ? signal() : null, doc });
+    } else if (k < 0.6) {
+      ops.push({ op: "readTools", pending: true, rs: r() });
     } else if (k < 0.88 || i < 3) {
       ops.push({ op: "execute", pending: true, input: input(), rc: r(), ri: r(), rd: r() });
     } else {
@@ -215,11 +253,12 @@ function genTrace(r) {
         const a = r();
         if (a < 0.25) {
           actions.push({ act: "register", ...genTool(r), signal: r() < 0.6 ? signal() : null,
-            exposedTo: genOrigins(r, multi) });
+            ...genExposure(r, multi), aim: r() });
         } else if (a < 0.4) {
           actions.push({ act: "abort", signal: signal(), aim: r() });
         } else if (a < 0.55) {
-          actions.push({ act: "getTools", fromOrigins: genOrigins(r, multi) });
+          actions.push({ act: "toolSource", target: genTarget(r, multi, doc),
+            fromOrigins: genOrigins(r, multi), signal: r() < 0.15 ? signal() : null });
         } else if (a < 0.9 || j === 0) {
           actions.push({ act: "execute", pending: true, input: input(), rc: r(), ri: r(),
             signal: choose(r, [[5, "none"], [3, "live"], [1, "aborted"]]) });
@@ -233,9 +272,7 @@ function genTrace(r) {
   return ops;
 }
 
-// waitForToolsUntil() calls, sprinkled into a trace from their own random stream, so adding them
-// left every other operation of the corpus as it was. They lean on the document that isn't
-// allowed to use "tools", where the interesting outcomes are.
+// waitForToolsUntil() calls, sprinkled into a trace from their own random stream.
 const READINESS_ARGS = [[3, "fulfilled"], [3, "rejected"], [2, "pending"], [1, "value"], [1, "missing"]];
 function withWaits(ops, r) {
   if (r() < 0.5) return ops;
@@ -243,54 +280,100 @@ function withWaits(ops, r) {
   const n = 1 + Math.floor(r() * 2);
   for (let i = 0; i < n; i++) {
     const at = Math.floor(r() * (out.length + 1));
-    const doc = choose(r, [[4, 0], [1, 1], [1, 2], [1, 3], [3, 4]]);
+    const doc = choose(r, [[4, 0], [1, 1], [1, 2], [1, 3], [1, 4]]);
     out.splice(at, 0, { op: "waitForToolsUntil", arg: choose(r, READINESS_ARGS), doc });
   }
   return out;
 }
 
-// Execute ops need a Tool that some earlier getTools() returned. The oracle's answers to the
-// earlier operations say how many each getTools() call returned (the fewest, where the spec
-// allows several outcomes; none for one in a `concurrent` operation), so each execute is
-// resolved against the trace so far.
-const toolCount = (o) => {
-  if (o.startsWith("any:")) return Math.min(...JSON.parse(o.slice(4)).map(toolCount));
-  if (!o.startsWith("tools:")) return 0;
-  return o === "tools:" ? 0 : o.slice(6).split(";").length;
+// Some tools are registered without naturalLanguageProperties (`nlp: false`), decided from
+// another random stream of their own, so the rest of each trace stays as it was. Such a tool has
+// none of the members that go inside naturalLanguageProperties.
+const NLP_MEMBERS = ["title", "description", "inputSchema", "outputSchema", "annotations"];
+function withShapes(ops, r) {
+  const shape = (t) => {
+    if (r() >= 0.2) return t;
+    const bare = { ...t, nlp: false };
+    for (const k of NLP_MEMBERS) delete bare[k];
+    return bare;
+  };
+  return ops.map((op) => {
+    if (op.op === "register" || op.op === "registerAbortSync") return shape(op);
+    if (op.op !== "concurrent") return op;
+    return { ...op, actions: op.actions.map((a) => (a.act === "register" ? shape(a) : a)) };
+  });
+}
+
+// Execute ops need a Tool that some earlier read of a ToolSource returned, and readTools ops a
+// ToolSource whose constructor didn't throw. The oracle's answers to the earlier operations say
+// which exist, so each such op is resolved against the trace so far.
+const parseTools = (o, holder) => {
+  if (!o || !o.startsWith("tools:") || o === "tools:") return [];
+  return o.slice(6).split(";").map((e) => {
+    const at = /@(\d+)$/.exec(e);
+    return { name: e.split("|")[0], src: at ? Number(at[1]) : holder };
+  });
 };
-// The getTools() calls of `ops`, in order: how many Tools each surely returned, and which
-// document made it.
-function getToolsCalls(ops, outcomes) {
-  const calls = [];
+// The outcome of each action of a `concurrent` op, or null where the allowed branches differ.
+function actionOutcomes(o) {
+  const lists = (o.startsWith("any:") ? JSON.parse(o.slice(4)) : [o]).map((a) => JSON.parse(a.slice(4)));
+  return lists[0].map((x, j) => (lists.every((l) => l[j] === x) ? x : null));
+}
+// The reads of `ops`, in order (the document that holds the Tools, and the Tools every allowed
+// branch returned), and the ToolSources (whether one was made, and in which document).
+function bookkeeping(ops, outcomes) {
+  const reads = [];
+  const sources = [];
   ops.forEach((op, i) => {
-    if (op.op === "getTools") calls.push({ size: toolCount(outcomes[i]), doc: op.doc ?? 0 });
-    if (op.op === "concurrent") {
-      for (const a of op.actions) if (a.act === "getTools") calls.push({ size: 0, doc: op.doc });
+    const doc = op.doc ?? 0;
+    if (op.op === "toolSource") {
+      sources.push({ ok: !outcomes[i].startsWith("threw:"), doc });
+      reads.push({ holder: doc, tools: parseTools(outcomes[i], doc) });
+    } else if (op.op === "readTools") {
+      reads.push({ holder: doc, tools: parseTools(outcomes[i], doc) });
+    } else if (op.op === "concurrent") {
+      const outs = actionOutcomes(outcomes[i]);
+      op.actions.forEach((a, j) => {
+        if (a.act !== "toolSource") return;
+        sources.push({ ok: !outs[j]?.startsWith("threw:"), doc });
+        reads.push({ holder: doc, tools: parseTools(outs[j], doc) });
+      });
     }
   });
-  return calls;
+  return { reads, sources };
 }
-// Pick a Tool for a pending execute. The executing document is the one that made the
-// getTools() call or one same-origin with it, which can reach the Tool through the other
-// document's window; in a `concurrent` operation it is that operation's document.
-function pickTool(p, calls, doc) {
-  const avail = calls.map((c, i) => [c, i]).filter(([c]) => c.size > 0 &&
-    (doc === undefined || DOCS[c.doc].origin === DOCS[doc].origin));
+// Pick a Tool for a pending execute. The document whose script calls its execute() is the one
+// that made the ToolSource or one same-origin with it, which can reach the Tool through the
+// other document's window; in a `concurrent` operation it is that operation's document. The
+// spec's caller document is the one that made the ToolSource either way.
+// Reads may hold nulls for Tools not to pick.
+function pickTool(p, reads, doc) {
+  const avail = reads.map((c, i) => [c, i]).filter(([c]) => c.tools.some((t) => t) &&
+    (doc === undefined || DOCS[c.holder].origin === DOCS[doc].origin));
   if (!avail.length) return null;
   const [c, call] = avail[Math.floor(p.rc * avail.length)];
-  return { call, index: Math.floor(p.ri * c.size), holder: c.doc };
+  const kept = c.tools.map((t, i) => i).filter((i) => c.tools[i]);
+  const index = kept[Math.floor(p.ri * kept.length)];
+  return { call, index, holder: c.holder, tool: c.tools[index] };
 }
 function resolveOne(op, ops, outcomes) {
-  const calls = getToolsCalls(ops, outcomes);
+  const { reads, sources } = bookkeeping(ops, outcomes);
+  if (op.op === "readTools") {
+    const made = sources.map((x, i) => [x, i]).filter(([x]) => x.ok);
+    if (!made.length) return null;
+    const [x, source] = made[Math.floor(op.rs * made.length)];
+    return { op: "readTools", source, doc: x.doc };
+  }
   if (op.op === "execute") {
-    const t = pickTool(op, calls);
+    const t = pickTool(op, reads);
     if (!t) return null;
     const callers = sameOrigin(t.holder);
     const doc = op.rd < 0.7 ? t.holder : callers[Math.floor(((op.rd - 0.7) / 0.3) * callers.length)];
     return { op: "execute", call: t.call, index: t.index, input: op.input, doc };
   }
   // An execute with no Tool to use becomes an abort, so later actions keep their positions. Most
-  // aborts after an execute aim at the signal its tool was registered with, so the races the
+  // aborts after an execute aim at the signal its tool was registered with, and so do some
+  // registrations, which a callback that aborts that signal can then race, so the races the
   // spec's notes discuss come up often.
   let aimed = null;
   const actions = op.actions.map((a) => {
@@ -298,32 +381,32 @@ function resolveOne(op, ops, outcomes) {
       const { aim, ...rest } = a;
       return aim < 0.6 && aimed != null ? { ...rest, signal: aimed } : rest;
     }
+    if (a.act === "register") {
+      const { aim, ...rest } = a;
+      return aim < 0.6 && aimed != null ? { ...rest, signal: aimed } : rest;
+    }
     if (a.act !== "execute") return a;
-    const t = pickTool(a, calls, op.doc);
+    // Half the time, a tool whose callback unregisters it, when there is one: the races need one.
+    const selfish = reads.map((c) => ({ ...c, tools: c.tools.map((tool) =>
+      (registration(ops, outcomes, tool)?.behavior === "unregisterSelf" ? tool : null)) }));
+    const t = (a.rc < 0.5 && pickTool({ rc: a.rc * 2, ri: a.ri }, selfish, op.doc)) || pickTool(a, reads, op.doc);
     if (!t) return { act: "abort", signal: SIGNALS_PER_DOC * op.doc };
-    const sig = registeredSignal(ops, outcomes, t);
+    const sig = registration(ops, outcomes, t.tool)?.signal;
     if (sig != null && Math.floor(sig / SIGNALS_PER_DOC) === op.doc) aimed = sig;
     return { act: "execute", call: t.call, index: t.index, input: a.input, signal: a.signal };
   });
   return { ...op, actions };
 }
-// The registration signal of the tool a picked Tool most likely names: the last successful
-// registration of that name in its source document.
-function registeredSignal(ops, outcomes, t) {
-  let k = -1;
-  const i = ops.findIndex((o) => o.op === "getTools" && ++k === t.call);
-  if (i < 0 || !outcomes[i].startsWith("tools:")) return null;
-  const entry = outcomes[i].slice(6).split(";")[t.index];
-  const name = entry.split("|")[0];
-  const at = /@(\d+)/.exec(entry);
-  const src = at ? Number(at[1]) : (ops[i].doc ?? 0);
-  for (let j = i - 1; j >= 0; j--) {
+// The registration of the tool a picked Tool most likely names: the last successful one of that
+// name in its source document.
+function registration(ops, outcomes, tool) {
+  for (let j = ops.length - 1; j >= 0; j--) {
     const o = ops[j];
-    if (o.op === "register" && o.name === name && (o.doc ?? 0) === src && outcomes[j] === "ok") return o.signal;
+    if (o.op === "register" && o.name === tool.name && (o.doc ?? 0) === tool.src && outcomes[j] === "ok") return o;
   }
   return null;
 }
-const needsTool = (op) => op.op === "execute" || op.op === "concurrent";
+const needsTool = (op) => op.op === "execute" || op.op === "concurrent" || op.op === "readTools";
 
 // --- oracle ----------------------------------------------------------------------------
 // Not started when replaying, so a recorded corpus runs without a Lean toolchain.
@@ -344,15 +427,16 @@ const ask = async (ops) => {
   return want;
 };
 
-// Random traces with their execute ops resolved against the oracle's getTools() answers.
+// Random traces with their execute and readTools ops resolved against the oracle's answers.
 async function generate(count, seed) {
   const r = rng(seed);
   const waits = rng(seed ^ 0x2f6b9a1d);
+  const shapes = rng(seed ^ 0x51c3e8b7);
   const traces = [];
   for (let t = 0; t < count; t++) {
     const ops = [];
     let known = [];
-    for (const op of withWaits(genTrace(r), waits)) {
+    for (const op of withShapes(withWaits(genTrace(r), waits), shapes)) {
       if (!needsTool(op)) { ops.push(op); continue; }
       if (known.length !== ops.length) known = await ask(ops);
       const resolved = resolveOne(op, ops, known);
@@ -370,22 +454,28 @@ const ORIGINS = [];
 let topUrl = null;
 
 // Installed in every document as `window.__webmcpRun(op)`, which runs one operation there and
-// returns its outcome string. State (signals, Tool objects) lives on the document's window.
+// returns its outcome string. State (signals, ToolSources, Tool objects) lives on the document's
+// window.
 function pageRunner(origins, docOrigins) {
-  const mc = document.modelContext;
+  const tm = window.toolManager;
   const controllers = new Map();
   const controller = (n) => {
     if (!controllers.has(n)) controllers.set(n, new AbortController());
     return controllers.get(n);
   };
-  // getTools() results by the index of the call in the trace, whichever document made it.
+  // The Tools each read of a ToolSource returned, by the index of the read in the trace, and the
+  // ToolSources this document made, by their index in the trace.
   const handles = (window.__webmcpHandles = new Map());
+  const sources = new Map();
   const cyclic = () => { const o = {}; o.self = o; return o; };
   const schemas = {
     object: () => ({ type: "object" }),
-    viaToJSON: () => ({ toJSON() { return { type: "string" }; } }),
+    viaToJSON: () => ({ toJSON() { return { type: "object", via: "toJSON" }; } }),
+    toJSONArray: () => ({ toJSON() { return []; } }),
     unserializable: cyclic,
     nonObject: () => "x",
+    toJSONNumber: () => ({ toJSON() { return 5; } }),
+    toJSONNull: () => ({ toJSON() { return null; } }),
   };
   const behaviors = {
     echo: async (input) => input,
@@ -398,13 +488,18 @@ function pageRunner(origins, docOrigins) {
     returnNull: async () => null,
     returnNumber: async () => 5,
     returnCyclic: async () => cyclic(),
+    returnFunction: async () => () => {},
   };
   const inputs = (s) => {
     const [k, n] = s.split(":");
     if (k === "obj") return [{ n: Number(n) }];
     if (k === "fn") return [{ n: Number(n), f() {} }];
     if (k === "omitted") return [];
+    if (k === "undefined") return [undefined];
+    if (k === "null") return [null];
     if (k === "toJSONNumber") return [{ toJSON() { return 5; } }];
+    if (k === "toJSONNull") return [{ toJSON() { return null; } }];
+    if (k === "toJSONArray") return [{ toJSON() { return [7]; } }];
     return [cyclic()];
   };
   const originArg = (a) => {
@@ -412,6 +507,7 @@ function pageRunner(origins, docOrigins) {
     if (k === "origin") return origins[Number(n)];
     if (k === "path") return `${origins[Number(n)]}/some/path?q=1`;
     if (k === "invalid") return "not a url";
+    if (k === "star") return "*";
     return "http://example.com";
   };
   const tool = (op) => {
@@ -423,17 +519,26 @@ function pageRunner(origins, docOrigins) {
         return input;
       };
     }
-    if (op.title !== null) t.title = op.title;
-    if (op.description !== null) t.description = op.description;
-    if (op.inputSchema !== "absent") t.inputSchema = schemas[op.inputSchema]();
-    if (op.outputSchema !== "absent") t.outputSchema = schemas[op.outputSchema]();
-    if (op.annotations !== null) t.annotations = { ...op.annotations };
+    // `nlp: false` registers the tool without naturalLanguageProperties.
+    if (op.nlp === false) return t;
+    const p = (t.naturalLanguageProperties = {});
+    if (op.title !== null) p.title = op.title;
+    if (op.description !== null) p.description = op.description;
+    if (op.inputSchema !== "absent") p.inputSchema = schemas[op.inputSchema]();
+    if (op.outputSchema !== "absent") p.outputSchema = schemas[op.outputSchema]();
+    if (op.annotations !== null) p.annotations = { ...op.annotations };
     return t;
   };
-  const registerOptions = (op, signal) => {
+  // registerTool()'s arguments. The draft's text takes the signal and the origins in a second
+  // argument; Chromium and WPT take them as members of the tool (webmcp#441). They are passed both
+  // ways, so an implementation of either shape gets them: Web IDL ignores the members and the
+  // argument it doesn't know.
+  const registerArgs = (op, signal) => {
     const options = signal == null ? {} : { signal };
-    if (op.exposedTo !== undefined) options.exposedTo = op.exposedTo.map(originArg);
-    return options;
+    for (const k of ["exposedToOrigins", "composedUnderAncestorOrigins"]) {
+      if (op[k] !== undefined) options[k] = op[k].map(originArg);
+    }
+    return [{ ...tool(op), ...options }, options];
   };
   // Every window of the frame tree, in tree order, so a Tool's `source` can be named by index.
   const windows = () => {
@@ -442,33 +547,44 @@ function pageRunner(origins, docOrigins) {
     walk(window.top);
     return out;
   };
-  // Only real TypeErrors and DOMExceptions count; anything else is reported as such.
-  const errName = (e) =>
-    e instanceof DOMException || e instanceof TypeError ? `err:${e.name}` : `err:non-standard:${e?.name}`;
-  const json = (v) => (v === undefined ? "undefined" : JSON.stringify(v));
+  // The windows this document can script: its own and the same-origin ones. A Tool belongs to
+  // the realm whose ToolSource listed it, and so do the promise its execute() returns and the
+  // exception that rejects it, whichever document's script makes the call.
+  const realms = () => windows().filter((w) => { try { return !!w.document; } catch { return false; } });
+  const isA = (v, type) => realms().some((w) => typeof w[type] === "function" && v instanceof w[type]);
+  // Only real TypeErrors and DOMExceptions count; anything else is reported as such. A
+  // ToolExecutionError must carry what the callbacks here reject with, `new Error("no")`: its
+  // message, and a clone of it as `cause`.
+  const errName = (e) => {
+    if (!isA(e, "DOMException") && !isA(e, "TypeError")) return `err:non-standard:${e?.name}`;
+    if (e.name !== "ToolExecutionError") return `err:${e.name}`;
+    const ok = e.message === "no" && isA(e.cause, "Error") && e.cause.message === "no";
+    return ok ? "err:ToolExecutionError" : `err:ToolExecutionError!message=${e.message},cause=${String(e.cause)}`;
+  };
+  // A value as outcomes print it: its JSON, or what JSON can't say.
+  const show = (v) => {
+    if (v === undefined) return "undefined";
+    if (typeof v === "function") return "function";
+    try { return JSON.stringify(v); } catch { return v.self === v ? "cyclic" : "unprintable"; }
+  };
   const annotations = (a) =>
-    a == null ? String(a) : JSON.stringify({ readOnlyHint: a.readOnlyHint,
-      untrustedContentHint: a.untrustedContentHint, consequentialHint: a.consequentialHint,
-      debugging: a.debugging });
-  // `@<document>` when the Tool's source is another window. Operations that name a document
-  // also check `origin` against that document's; older ones (no `doc`) don't, and a missing
-  // `source` there counts as the caller's own.
-  const view = (t, checkOrigin) => {
+    a == null ? String(a) : JSON.stringify({ effectHint: a.effectHint,
+      outputTrustHint: a.outputTrustHint, audienceHint: a.audienceHint });
+  // `@<document>` when the Tool's source is another window, and a note when its `origin` is not
+  // that document's.
+  const view = (t) => {
     const all = windows();
-    const legacy = !checkOrigin && t.source === undefined;
-    const src = legacy || t.source === window ? all.indexOf(window) : all.indexOf(t.source);
-    let suffix = src === all.indexOf(window) ? "" : `@${src < 0 ? String(t.source) : src}`;
-    if (checkOrigin && src >= 0 && t.origin !== origins[docOrigins[src]]) {
-      suffix += `!origin=${String(t.origin)}`;
-    }
-    return [t.name, String(t.title), t.description, json(t.inputSchema), json(t.outputSchema),
+    const src = all.indexOf(t.source);
+    let suffix = t.source === window ? "" : `@${src < 0 ? String(t.source) : src}`;
+    if (src >= 0 && t.origin !== origins[docOrigins[src]]) suffix += `!origin=${String(t.origin)}`;
+    return [t.name, String(t.title), t.description, show(t.inputSchema), show(t.outputSchema),
       annotations(t.annotations)].join("|") + suffix;
   };
   // A promise-returning method must return a promise, never throw; settle it with a timeout.
   const settle = async (call, onValue) => {
     let p;
     try { p = call(); } catch (e) { return `threw:${errName(e)}`; }
-    if (!(p instanceof Promise)) return "not-a-promise";
+    if (!isA(p, "Promise")) return "not-a-promise";
     let timer;
     const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej("timeout"), 5000); });
     try {
@@ -480,29 +596,64 @@ function pageRunner(origins, docOrigins) {
     }
   };
   const done = (v) => (v === undefined ? "ok" : `fulfilled:${String(v)}`);
-  const result = (r) => (typeof r === "string" ? `result:${r}` : `result-non-string:${String(r)}`);
-  // The Tool, from whichever same-origin document's getTools() call returned it. (If the
-  // implementation's getTools() rejected or returned fewer tools than the spec's, this is
-  // undefined and the call fails with a TypeError.)
+  const result = (r) => `result:${show(r)}`;
+  // The Tool, from whichever same-origin document's ToolSource listed it. (If the implementation
+  // listed fewer tools than the spec does, this is undefined and calling its execute() throws a
+  // TypeError.)
   const handle = (op) => (windows()[op.holder].__webmcpHandles.get(op.call) || [])[op.index];
-  const getToolsOptions = (op) =>
-    op.fromOrigins === undefined ? [] : [{ fromOrigins: op.fromOrigins.map(originArg) }];
+  // A window whose browsing context was discarded: an <iframe>'s, once the <iframe> is removed.
+  const discarded = () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const w = frame.contentWindow;
+    frame.remove();
+    return w;
+  };
+  // new ToolSource() for the window of the document the action names. It notes when the
+  // ToolSource last changed, so a read can wait for it to catch up.
+  const newSource = (a) => {
+    const target = a.target >= docOrigins.length ? discarded() : windows()[a.target];
+    const options = {};
+    if (a.fromOrigins !== undefined) options.fromOrigins = a.fromOrigins.map(originArg);
+    if (a.signal != null) options.signal = controller(a.signal).signal;
+    const entry = { source: new ToolSource(target, options), changed: performance.now() };
+    entry.source.addEventListener("change", () => { entry.changed = performance.now(); });
+    sources.set(a.sourceSlot, entry);
+  };
+  // Read a ToolSource's tools once the page has settled: the ToolSource gets them from tasks, so
+  // wait until it has not changed for a while.
+  const QUIET = 40;
+  const read = async (slot, sourceSlot) => {
+    const entry = sources.get(sourceSlot);
+    if (!entry) return "no-tool-source";
+    const start = performance.now();
+    for (;;) {
+      const now = performance.now();
+      const since = now - Math.max(start, entry.changed);
+      if (since >= QUIET || now - start > 2000) break;
+      await new Promise((res) => setTimeout(res, QUIET - since));
+    }
+    const tools = [...entry.source.tools];
+    handles.set(slot, tools);
+    return "tools:" + tools.map(view).join(";");
+  };
   // Start every action of a `concurrent` operation from this one script, then await them all.
-  // `settle` makes each call before its first await, so all calls start before any settles.
+  // `settle` makes each call before its first await, so all calls start before any settles. The
+  // ToolSources made here are read last, once every call has settled.
   const concurrent = async (op) => {
     const execSignals = new Map();
+    const made = [];
     const started = op.actions.map((a, i) => {
       if (a.act === "register") {
         const signal = a.signal == null ? null : controller(a.signal).signal;
-        return settle(() => mc.registerTool(tool(a), registerOptions(a, signal)), done);
+        return settle(() => tm.registerTool(...registerArgs(a, signal)), done);
       } else if (a.act === "abort") {
         controller(a.signal).abort();
         return "ok";
-      } else if (a.act === "getTools") {
-        return settle(() => mc.getTools(...getToolsOptions(a)), (tools) => {
-          handles.set(a.slot, tools);
-          return "tools:" + tools.map((t) => view(t, true)).join(";");
-        });
+      } else if (a.act === "toolSource") {
+        try { newSource(a); } catch (e) { return `threw:${errName(e)}`; }
+        made.push(i);
+        return null;
       } else if (a.act === "execute") {
         const options = {};
         if (a.signal !== "none") {
@@ -512,16 +663,18 @@ function pageRunner(origins, docOrigins) {
           options.signal = ac.signal;
         }
         const [input] = inputs(a.input);
-        return settle(() => mc.executeTool(handle(a), input, options), result);
+        return settle(() => handle(a).execute(input, options), result);
       }
       execSignals.get(a.target)?.abort();
       return "ok";
     });
-    return "all:" + JSON.stringify(await Promise.all(started));
+    const out = await Promise.all(started);
+    for (const i of made) out[i] = await read(op.actions[i].slot, op.actions[i].sourceSlot);
+    return "all:" + JSON.stringify(out);
   };
   // waitForToolsUntil() returns or throws synchronously. A rejected promise passed to it must be
-  // marked as handled by the method's reaction; where the method throws first, it isn't, and an
-  // unhandledrejection event reports it. Waiting a little lets that event fire.
+  // marked as handled by the method's reaction; if it isn't, an unhandledrejection event reports
+  // it. Waiting a little lets that event fire.
   const waitForToolsUntil = async (op) => {
     const reason = new Error("not ready");
     let unhandled = false;
@@ -538,7 +691,7 @@ function pageRunner(origins, docOrigins) {
         pending: () => [new Promise(() => {})],
         value: () => [5],
       }[op.arg]();
-      const v = mc.waitForToolsUntil(...args);
+      const v = tm.waitForToolsUntil(...args);
       out = v === undefined ? "returned" : `returned-value:${String(v)}`;
     } catch (e) {
       out = `threw:${errName(e)}`;
@@ -552,13 +705,13 @@ function pageRunner(origins, docOrigins) {
     if (op.op === "waitForToolsUntil") return waitForToolsUntil(op);
     if (op.op === "register") {
       const signal = op.signal == null ? null : controller(op.signal).signal;
-      return settle(() => mc.registerTool(tool(op), registerOptions(op, signal)), done);
+      return settle(() => tm.registerTool(...registerArgs(op, signal)), done);
     } else if (op.op === "registerAbortSync") {
       const ac = controller(op.signal);
       // Abort right after the call returns, before anything awaits its promise.
       const call = () => {
         try {
-          return mc.registerTool(tool(op), registerOptions(op, ac.signal));
+          return tm.registerTool(...registerArgs(op, ac.signal));
         } finally {
           ac.abort();
         }
@@ -567,13 +720,13 @@ function pageRunner(origins, docOrigins) {
     } else if (op.op === "abort") {
       controller(op.signal).abort();
       return "ok";
-    } else if (op.op === "getTools") {
-      return settle(() => mc.getTools(...getToolsOptions(op)), (tools) => {
-        handles.set(op.slot, tools);
-        return "tools:" + tools.map((t) => view(t, op.doc !== undefined)).join(";");
-      });
+    } else if (op.op === "toolSource") {
+      try { newSource(op); } catch (e) { return `threw:${errName(e)}`; }
+      return read(op.slot, op.sourceSlot);
+    } else if (op.op === "readTools") {
+      return read(op.slot, op.source);
     } else {
-      return settle(() => mc.executeTool(handle(op), ...inputs(op.input)), result);
+      return settle(() => handle(op).execute(...inputs(op.input)), result);
     }
   };
 }
@@ -583,7 +736,7 @@ function pageRunner(origins, docOrigins) {
 async function serveFrames() {
   const page = (doc) => {
     const frames = DOCS.flatMap((d, i) => (d.parent === doc ? [i] : []))
-      .map((i) => `<iframe src="${ORIGINS[DOCS[i].origin]}/doc/${i}"${DOCS[i].allow ? ' allow="tools"' : ""}></iframe>`);
+      .map((i) => `<iframe src="${ORIGINS[DOCS[i].origin]}/doc/${i}"${DOCS[i].allow ? ' allow="tool-composition"' : ""}></iframe>`);
     return `<!doctype html>${polyfill ? `<script>${polyfill}</script>` : ""}` +
       `<script>(${pageRunner})(${JSON.stringify([...ORIGINS, "https://other.example"])}, ` +
       `${JSON.stringify(DOCS.map((d) => d.origin))})</script>${frames.join("")}`;
@@ -612,24 +765,33 @@ function docFrames(page) {
 async function runInPage(page, ops) {
   await page.goto(topUrl);
   const frames = docFrames(page);
+  // The document that holds each read's Tools, and the one that made each ToolSource.
   const holders = [];
+  const makers = [];
   const out = [];
   for (const op of ops) {
     const doc = op.op === "abort" ? Math.floor(op.signal / SIGNALS_PER_DOC) : (op.doc ?? 0);
     let arg = op;
-    if (op.op === "getTools") {
+    if (op.op === "toolSource") {
+      arg = { ...op, slot: holders.length, sourceSlot: makers.length };
+      holders.push(doc);
+      makers.push(doc);
+    } else if (op.op === "readTools") {
+      if (makers[op.source] !== doc) throw new Error("bad trace");
       arg = { ...op, slot: holders.length };
       holders.push(doc);
     } else if (op.op === "execute") {
       arg = { ...op, holder: holders[op.call] };
     } else if (op.op === "concurrent") {
-      // Each getTools() action takes the next call index; executes refer to earlier ones only.
+      // Each ToolSource action takes the next read and source index; executes refer to earlier
+      // reads only.
       const before = holders.length;
       arg = { ...op, actions: op.actions.map((a) => {
         if (a.act === "execute") return { ...a, holder: holders[a.call] };
-        if (a.act !== "getTools") return a;
+        if (a.act !== "toolSource") return a;
         holders.push(doc);
-        return { ...a, slot: holders.length - 1 };
+        makers.push(doc);
+        return { ...a, slot: holders.length - 1, sourceSlot: makers.length - 1 };
       }) };
       if (arg.actions.some((a) => a.act === "execute" && a.call >= before)) throw new Error("bad trace");
     }
@@ -681,12 +843,15 @@ function judge(op, want, got, before) {
     if (w.length !== g.length || w.length !== op.actions.length) return null;
     const { actions, ...rest } = op;
     const ids = [];
+    let unexplained = false;
     for (let i = 0; i < w.length; i++) {
       const r = judge({ ...rest, ...actions[i], op: actions[i].act, concurrent: true }, w[i], g[i], before);
-      if (!r) return null;
-      ids.push(...r);
+      if (r) ids.push(...r);
+      else unexplained = true;
     }
-    return ids;
+    // An action that a `stop` expectation explains leaves the states apart, so the other actions
+    // of the operation may differ too.
+    return unexplained && !ids.some((e) => e.stop) ? null : ids;
   }
   const e = expectedBy(op, want, got, before);
   return e ? [e] : null;
@@ -722,27 +887,38 @@ function mismatchKey(ops, want, got) {
   return bad < 0 ? null : `${ops[bad].op}: spec ${kindOf(want[bad])} / impl ${kindOf(got[bad])}`;
 }
 
-// Remove op i. Removing a getTools() (or a concurrent op with getTools() actions) also removes
-// the executes that use its results, and renumbers later ones. A concurrent op that loses an
-// execute goes as a whole, since its cancels refer to actions by position.
+// Remove op i. Removing an op that reads a ToolSource also removes the executes that use its
+// Tools, removing one that makes a ToolSource also removes the readTools of it, and later ops are
+// renumbered. A concurrent op that loses an execute goes as a whole, since its cancels refer to
+// actions by position.
 function removeAt(ops, i) {
-  const calls = (o) => (o.op === "getTools" ? 1 : o.op === "concurrent" ? o.actions.filter((a) => a.act === "getTools").length : 0);
-  const first = ops.slice(0, i).reduce((n, o) => n + calls(o), 0);
-  const k = calls(ops[i]);
-  if (!k) return ops.filter((_, j) => j !== i);
-  const gone = (e) => e.call >= first && e.call < first + k;
-  const fix = (e) => (e.call >= first + k ? { ...e, call: e.call - k } : e);
-  return ops.flatMap((o, j) => {
+  const made = (o) => (o.op === "toolSource" ? 1 : o.op === "concurrent" ? o.actions.filter((a) => a.act === "toolSource").length : 0);
+  const reads = (o) => (o.op === "readTools" ? 1 : made(o));
+  const count = (f) => ops.slice(0, i).reduce((n, o) => n + f(o), 0);
+  const [r0, rk, s0, sk] = [count(reads), reads(ops[i]), count(made), made(ops[i])];
+  const gone = (e) => e.call >= r0 && e.call < r0 + rk;
+  const fix = (e) => (e.call >= r0 + rk ? { ...e, call: e.call - rk } : e);
+  let out = ops.flatMap((o, j) => {
     if (j === i) return [];
-    if (o.op === "execute") return gone(o) ? [] : [fix(o)];
-    if (o.op !== "concurrent") return [o];
-    if (o.actions.some((a) => a.act === "execute" && gone(a))) return [];
-    return [{ ...o, actions: o.actions.map((a) => (a.act === "execute" ? fix(a) : a)) }];
+    let n = o;
+    let dead = false;
+    if (o.op === "execute") [dead, n] = [gone(o), fix(o)];
+    else if (o.op === "readTools") {
+      dead = o.source >= s0 && o.source < s0 + sk;
+      if (o.source >= s0 + sk) n = { ...o, source: o.source - sk };
+    } else if (o.op === "concurrent") {
+      dead = o.actions.some((a) => a.act === "execute" && gone(a));
+      n = { ...o, actions: o.actions.map((a) => (a.act === "execute" ? fix(a) : a)) };
+    }
+    return [dead ? { ...n, dead: true } : n];
   });
+  // Ops that lost what they refer to go too, one at a time, since each may renumber the rest.
+  for (let d; (d = out.findIndex((o) => o.dead)) >= 0; ) out = removeAt(out, d);
+  return out;
 }
 
 // Shrink a failing trace by removing ops while it still fails the same way. A removal that
-// leaves an execute pointing past the tools its getTools() now returns is skipped.
+// leaves an execute pointing past the tools its read now returns is skipped.
 async function shrink(page, ops, key) {
   let cur = ops;
   for (let changed = true; changed; ) {

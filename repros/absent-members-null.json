@@ -1,17 +1,14 @@
 {
-  "spec": "7567116",
+  "spec": "33c77fa",
   "comment": {
-    "shows": "A Tool exposes an absent inputSchema, outputSchema and annotations as null, not undefined.",
+    "shows": "A Tool for a tool registered without naturalLanguageProperties exposes its title, description, inputSchema, outputSchema and annotations as null or the empty string, not undefined.",
     "spec": [
       "https://webmachinelearning.github.io/webmcp/#tool-interface",
       "https://webmachinelearning.github.io/webmcp/#serialize-a-tool-schema"
     ],
-    "model": "ok  /  tools:a||d|null|null|null",
+    "model": "ok  /  tools:a|||null|null|null",
     "observed": {
-      "polyfill main (4c01562)": "ok  /  tools:a||d|undefined|undefined|undefined",
-      "polyfill PR #25 (63ddbfd)": "ok  /  tools:a||d|null|null|null",
-      "Chromium 157.0.8103.78 (Playwright 1.63.0 bundled)": "ok  /  tools:a||d|undefined|undefined|undefined",
-      "Chrome Canary 160.0.8177.0": "agrees with the model (from the hand run in RESULTS.md, not rerun here)"
+      "polyfill 0.2.2 updated to spec 33c77fa (fc01be6)": "agrees with the model"
     }
   },
   "traces": [
@@ -20,21 +17,21 @@
         {
           "op": "register",
           "name": "a",
-          "title": null,
-          "description": "d",
-          "inputSchema": "absent",
-          "outputSchema": "absent",
-          "annotations": null,
           "behavior": "echo",
-          "signal": null
+          "signal": null,
+          "nlp": false
         },
         {
-          "op": "getTools"
+          "op": "toolSource",
+          "target": 0,
+          "fromOrigins": [],
+          "signal": null,
+          "doc": 0
         }
       ],
       "want": [
         "ok",
-        "tools:a||d|null|null|null"
+        "tools:a|||null|null|null"
       ]
     }
   ]

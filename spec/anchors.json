@@ -1,60 +1,65 @@
 {
-  "spec": "7567116",
+  "spec": "33c77fa",
   "anchors": [
     {
       "anchor": "tool-definition",
       "marker": "A <dfn>tool definition</dfn>",
-      "sha256": "93adb7aa0f403003"
+      "sha256": "e0cd5439a44c0647"
+    },
+    {
+      "anchor": "natural-language-properties",
+      "marker": "A <dfn>natural language properties</dfn>",
+      "sha256": "3bed21318a4642de"
     },
     {
       "anchor": "tool-execution-error",
       "marker": "A <dfn>tool execution error</dfn>",
-      "sha256": "baaa195cb5d64435"
+      "sha256": "ac3f4564cc906dce"
     },
     {
       "anchor": "tool-execute-steps",
       "marker": "The <dfn>tool execute steps</dfn>",
-      "sha256": "7729d125dcf6f568"
+      "sha256": "1636868f377fc65c"
     },
     {
       "anchor": "invoke-the-execute-callback",
       "marker": "To <dfn>invoke the execute callback</dfn>",
-      "sha256": "e17f20642abdf09a"
+      "sha256": "edb386686a41e7fc"
     },
     {
-      "anchor": "model-context-unregister-a-tool",
-      "marker": "To <dfn for=\"model context\">unregister a tool</dfn>",
-      "sha256": "18ab5e15101a52ee"
+      "anchor": "tool-manager-unregister-a-tool",
+      "marker": "To <dfn for=\"tool manager\">unregister a tool</dfn>",
+      "sha256": "bfde53c009957c33"
+    },
+    {
+      "anchor": "serialize-a-javascript-object-to-a-json-object-string",
+      "marker": "To <dfn>serialize a JavaScript object to a JSON object string</dfn>",
+      "sha256": "9da51ae36413cee1"
     },
     {
       "anchor": "serialize-a-tool-schema",
       "marker": "To <dfn>serialize a tool schema</dfn>",
-      "sha256": "9aa09fcaef73a801"
+      "sha256": "42b203a433aa64d9"
     },
     {
-      "anchor": "dom-modelcontext-registertool",
-      "marker": "<dfn method for=ModelContext>registerTool(",
-      "sha256": "81216e1cb309ae49"
+      "anchor": "dom-toolmanager-registertool",
+      "marker": "<dfn method for=ToolManager>registerTool(",
+      "sha256": "570ce16857a64618"
     },
     {
-      "anchor": "dom-modelcontext-gettools",
-      "marker": "<dfn method for=ModelContext>getTools(",
-      "sha256": "1f012569756db9cc"
+      "anchor": "dom-tool-execute",
+      "marker": "<dfn method for=Tool>execute(",
+      "sha256": "f413207738081154"
     },
     {
-      "anchor": "dom-modelcontext-executetool",
-      "marker": "<dfn method for=ModelContext>executeTool(",
-      "sha256": "a0472ad2635a9ce7"
-    },
-    {
-      "anchor": "model-context-tool",
-      "marker": "<h4 id=\"model-context-tool\">",
-      "sha256": "3245daf644f0c0c2"
+      "anchor": "tool-manager-tool",
+      "marker": "<h4 id=\"tool-manager-tool\">",
+      "sha256": "48ea97fb4edac329"
     },
     {
       "anchor": "tool-interface",
-      "marker": "<h4 id=\"tool-interface\">",
-      "sha256": "e07a32b0107e694c"
+      "marker": "<h3 id=\"tool-interface\">",
+      "sha256": "373931057363fc68"
     },
     {
       "anchor": "tool-is-exposed-to-an-origin",
@@ -62,29 +67,54 @@
       "sha256": "9a4e2d0f507da6b5"
     },
     {
-      "anchor": "model-context-register-tool-options",
-      "marker": "<h4 id=\"model-context-register-tool-options\">",
-      "sha256": "e9506d67adf68bc3"
-    },
-    {
-      "anchor": "model-context-get-tool-options",
-      "marker": "<h4 id=\"model-context-get-tool-options\">",
-      "sha256": "2b2b53a9241a7001"
+      "anchor": "tool-manager-register-tool-options",
+      "marker": "<h4 id=\"tool-manager-register-tool-options\">",
+      "sha256": "aaccc716728fc1fa"
     },
     {
       "anchor": "permissions-policy",
       "marker": "<h3 id=\"permissions-policy\">",
-      "sha256": "1e9005784661906c"
+      "sha256": "bcd6139db8293941"
     },
     {
-      "anchor": "dom-modelcontext-waitfortoolsuntil",
-      "marker": "<dfn method for=ModelContext>waitForToolsUntil(",
-      "sha256": "b58c05ed95772580"
+      "anchor": "dom-toolmanager-waitfortoolsuntil",
+      "marker": "<dfn method for=ToolManager>waitForToolsUntil(",
+      "sha256": "3e5b787e98a1180d"
     },
     {
       "anchor": "update-the-tools-ready-state",
       "marker": "To <dfn>update the tools ready state</dfn>",
-      "sha256": "6b9d84eb1a6b40f1"
+      "sha256": "1d1ca17fd09fbb3d"
+    },
+    {
+      "anchor": "update-the-tool-sources-of-a-browsing-context",
+      "marker": "To <dfn>update the tool sources of a browsing context</dfn>",
+      "sha256": "f9756c50f07e06de"
+    },
+    {
+      "anchor": "dom-toolsource-toolsource",
+      "marker": "<dfn constructor for=ToolSource>ToolSource(",
+      "sha256": "1f7dee63d9163ef0"
+    },
+    {
+      "anchor": "dom-toolsource-tools",
+      "marker": "<dfn attribute for=ToolSource>tools</dfn>",
+      "sha256": "59a88af057dd16a9"
+    },
+    {
+      "anchor": "apply-tool-definitions",
+      "marker": "To <dfn>apply tool definitions</dfn>",
+      "sha256": "384db617666fcbc3"
+    },
+    {
+      "anchor": "stop-observing",
+      "marker": "To <dfn>stop observing</dfn>",
+      "sha256": "dad3610442676661"
+    },
+    {
+      "anchor": "is-exposed-to-the-browser-agent",
+      "marker": "lt=\"is exposed to the browser agent\">",
+      "sha256": "a8ce8911544c3495"
     }
   ]
 }

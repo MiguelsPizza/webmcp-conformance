@@ -1,15 +1,13 @@
 {
-  "spec": "7567116",
+  "spec": "33c77fa",
   "comment": {
     "shows": "registerTool() adds the tool to the tool map before returning its promise, so a second registerTool() with the same name from the same script rejects with InvalidStateError, ahead of the AbortError its already-aborted signal would give.",
     "spec": [
-      "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-registertool"
+      "https://webmachinelearning.github.io/webmcp/#dom-toolmanager-registertool"
     ],
     "model": "ok  /  all:[\"ok\",\"err:InvalidStateError\"]",
     "observed": {
-      "polyfill main (4c01562)": "ok  /  all:[\"ok\",\"err:AbortError\"]",
-      "polyfill PR #25 (63ddbfd)": "ok  /  all:[\"ok\",\"err:AbortError\"]",
-      "Chromium 157.0.8103.78 (Playwright 1.63.0 bundled)": "agrees with the model"
+      "polyfill 0.2.2 updated to spec 33c77fa (fc01be6)": "agrees with the model"
     }
   },
   "traces": [
@@ -28,8 +26,8 @@
               "name": "b",
               "title": null,
               "description": "d",
-              "inputSchema": "absent",
-              "outputSchema": "absent",
+              "inputSchema": "object",
+              "outputSchema": "object",
               "annotations": null,
               "behavior": "echo",
               "signal": null
@@ -39,8 +37,8 @@
               "name": "b",
               "title": null,
               "description": "d",
-              "inputSchema": "absent",
-              "outputSchema": "absent",
+              "inputSchema": "object",
+              "outputSchema": "object",
               "annotations": null,
               "behavior": "echo",
               "signal": 0

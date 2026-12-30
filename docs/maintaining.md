@@ -21,4 +21,4 @@ cd docbuild && DOCGEN_SRC=file lake build WebMCP:docs   # then open .lake/build/
 
 `bash .github/spec-update/check.sh` runs the whole gate the Check workflow runs: the build with no warnings, the proofs' axioms, the corpus against the model, and `lake test`. The [spec-update workflow](../.github/workflows/spec-update.yml) does the steps above for each new spec commit and opens a pull request; [`record-corpus.sh`](../.github/spec-update/record-corpus.sh) re-records the corpus and rewrites its path in the README.
 
-The WPT score ([`wpt/README.md`](../wpt/README.md)) is pinned to one WPT and one spec commit: `node tools/wpt-score.cjs` fails if the model's answer to a translated subtest moves, but new or changed WPT files need translating by hand in [`wpt/translate.cjs`](../wpt/translate.cjs).
+The WPT score ([`wpt/README.md`](../wpt/README.md)) is pinned to one WPT commit and to the model of the old API. Its traces use `getTools()`, which the current oracle no longer reads, so `node tools/wpt-score.cjs` doesn't run against the current model until WPT catches up with the draft and the subtests are translated again in [`wpt/translate.cjs`](../wpt/translate.cjs).

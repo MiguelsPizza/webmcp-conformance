@@ -11,16 +11,26 @@ I borrowed the setup from [Cedar](https://github.com/cedar-policy/cedar-spec), w
 
 ## What it found
 
-Each implementation replayed the same 1,000 recorded sequences (6,146 calls). [RESULTS.md](RESULTS.md) has the details and a minimal repro for each finding.
+The model is at spec commit `33c77fa` (Dec 23). That draft dropped `document.modelContext` and `getTools()`: a page now lists tools with `new ToolSource(window)` and runs one with the `Tool`'s own `execute()`.
 
-- Chrome Canary 160 agrees on every call except one open spec question, [#361](https://github.com/webmachinelearning/webmcp/issues/361): should `executeTool()` return a tool's result JSON-encoded (`"hi"`), as the spec says, or as a plain string (`hi`), as Chrome does? WPT currently follows Chrome.
-- The polyfill at [PR #25](https://github.com/w3c-oss/webmcp-polyfill/pull/25) (63ddbfd) agrees on 6,123 calls. The other 23 come from two bugs. It checks the "tools" permissions policy after the arguments, so a frame without that permission gets the wrong error. And when one script registers the same name twice without awaiting, it notices the duplicate too late.
-- Polyfill main (4c01562) also returns plain dictionaries instead of `Tool` objects, and an old `Tool` can run a newer tool that reused its name. PR #25 fixes both.
-- When you abort `executeTool()`'s signal, both polyfill builds skip the tool's callback. The spec rejects with `AbortError` but still runs the callback, and Chromium 157 runs it too. I suspect this is a spec issue rather than a polyfill bug.
-- `waitForToolsUntil()` ([#373](https://github.com/webmachinelearning/webmcp/pull/373)) is in the model now, and the corpus has 726 calls to it on top of the 6,146 above. Polyfill PRs [#30](https://github.com/w3c-oss/webmcp-polyfill/pull/30) and [#31](https://github.com/w3c-oss/webmcp-polyfill/pull/31) get every one right except in the cross-origin frame without `allow="tools"`, where the polyfill returns instead of throwing `NotAllowedError` (191 calls). The polyfill can't learn that frame's policy without messaging its parent, and the method is synchronous, so this is a known limitation its TESTING.md lists.
-- Chromium 157 (Playwright's 157.0.8103.78) has #361 plus five places where it still follows an older draft of the spec, such as `UnknownError` where the spec now says `OperationError` or `NotFoundError`. Canary fixes all five, and a hand run on Chrome 157.0.8103.80 hit four of them. Separately, `getTools()` and `registerTool()` sometimes never settle in a same-origin iframe that itself embeds a cross-origin frame.
+The polyfill, updated to that draft (0.2.2 plus a stack that isn't merged yet, fc01be6), replayed the 1,000 recorded sequences (7,082 calls). It agrees on 6,825 of the 6,885 calls compared, and the other 60 are one known difference. [RESULTS.md](RESULTS.md) has the details and a minimal repro for each finding.
 
-I also scored the model against the official web-platform-tests. 89 of WPT's 211 subtests test things the model covers. The model agrees with them everywhere except 13 assertions that hinge on #361. A few assertions use values the model can't express; [wpt/README.md](wpt/README.md) lists them. Where WPT and the spec disagree, the model follows the spec.
+- It rejects an `inputSchema` that doesn't have `"type": "object"` at its root. The draft only asks for JSON that is an object or an array. Chromium and WPT do what the polyfill does, so this is probably the spec's to settle.
+- When you abort `execute()`'s signal, it skips the tool's callback. The draft rejects with `AbortError` but still runs the callback. The corpus doesn't hit this one; the [repro](repros/cancel-skips-callback.json) does.
+- The draft gives `registerTool()` its options (`signal`, `exposedToOrigins`) as a second argument. Chromium, WPT and the polyfill read them from the tool instead ([#441](https://github.com/webmachinelearning/webmcp/issues/441)). The harness passes them both ways, so it doesn't count this.
+
+I haven't run a browser at this commit. Playwright's bundled Chromium (159) has no `ToolSource` yet.
+
+### Earlier runs
+
+These are from spec commit `7567116`, when tools were registered with `document.modelContext.registerTool()` and run with `executeTool()`. Each implementation replayed 1,000 recorded sequences (6,146 calls).
+
+- Chrome Canary 160 agreed on every call except one spec question that was open then, [#361](https://github.com/webmachinelearning/webmcp/issues/361): should a tool's result come back JSON-encoded (`"hi"`), as the spec said, or as a plain string (`hi`), as Chrome did?
+- The polyfill at [PR #25](https://github.com/w3c-oss/webmcp-polyfill/pull/25) (63ddbfd) agreed on 6,123 calls. The other 23 came from two bugs: it checked the "tools" permissions policy after the arguments, and it noticed a name registered twice in one script too late. The policy check is gone from the spec now, and the current polyfill gets the duplicate right.
+- Polyfill main (4c01562) also returned plain dictionaries instead of `Tool` objects, and an old `Tool` could run a newer tool that reused its name. PR #25 fixed both.
+- Chromium 157 (Playwright's 157.0.8103.78) had #361 plus five places where it still followed an older draft. Canary fixed all five.
+
+I also scored the model against the official web-platform-tests at that API: 89 of WPT's 211 subtests tested things the model covered, and the model agreed with them everywhere except 13 assertions that hinged on #361. WPT hasn't caught up with this draft yet, so [that score](wpt/README.md) is from the model of the old API and can't be rerun against the current one.
 
 ## Caveats
 
@@ -32,78 +42,81 @@ You don't need Lean. The corpus records the model's expected outcome for every c
 
 ```
 npm install && npx playwright install chromium
-node harness/run.cjs chromium --replay corpus/spec-7567116.json
+node harness/run.cjs chromium --replay corpus/spec-33c77fa.json
 ```
 
 The first argument is the target:
 
-- `chromium` is Playwright's bundled Chromium (157.0.8103.78), with WebMCP turned on.
+- `chromium` is Playwright's bundled Chromium, with WebMCP turned on.
 - `chromium:<path to a Chrome binary>` is any other Chromium build, such as Canary or your own.
 - `polyfill:<path to dist/polyfill.js>` injects the polyfill into Playwright's Chromium.
 
-Here's the output for polyfill PR #31:
+Here's the output for the polyfill:
 
 ```
-target polyfill:webmcp-polyfill/dist/polyfill.js, browser 157.0.8103.78, polyfill 0.2.0 at 8496d4d
-expectations expectations/polyfill.json: 4 apply, 1 not for this version
-1000 traces, 6872 operations, 6872 compared: 6658 agree, 214 expected divergences, 0 unexpected
-  expected    21  polyfill-policy-checked-after-arguments
-  expected     2  polyfill-duplicate-name-checked-late
-  expected   191  polyfill-waitForToolsUntil-cross-origin-policy
+target polyfill:webmcp-polyfill/dist/polyfill.js, browser 159.0.8154.112, polyfill 0.2.2 at fc01be6
+expectations expectations/polyfill.json: 3 apply
+1000 traces, 7082 operations, 6885 compared: 6825 agree, 60 expected divergences, 0 unexpected
+  expected    45  polyfill-input-schema-type-object
+  expected    15  polyfill-input-schema-type-object-first
 no unexpected divergences
 ```
 
-Known divergences, like #361, live in [`expectations/`](expectations/README.md) per browser family and version, and are counted by id instead of failing the run. Any other mismatch prints the shortest failing sequence with the spec's and the implementation's outcome for each call, and the run exits non-zero. `--results <file>` also saves the run as JSON.
+Known divergences live in [`expectations/`](expectations/README.md) per browser family and version, and are counted by id instead of failing the run. Any other mismatch prints the shortest failing sequence with the spec's and the implementation's outcome for each call, and the run exits non-zero. `--results <file>` also saves the run as JSON.
 
 With Lean installed, `node harness/run.cjs <target> [traces] [seed]` generates fresh sequences and shrinks each mismatch to a minimal repro. If you'd rather use your own WPT setup, [`wpt-export/`](wpt-export/README.md) has the single-document findings as ready-made WPT tests.
 
-Firefox and WebKit have no target yet. Playwright can drive Firefox, but the harness only knows how to turn WebMCP on in Chromium. A Firefox target needs a launcher in `harness/run.cjs` that sets the `dom.modelcontext.enabled` pref; [docs/harness.md](docs/harness.md) explains how targets and comparisons work. Firefox's prototype still exposes an earlier API ([RESULTS.md](RESULTS.md#firefox)), so most of the spec isn't there to compare yet.
+Firefox and WebKit have no target yet. Playwright can drive Firefox, but the harness only knows how to turn WebMCP on in Chromium. A Firefox target needs a launcher in `harness/run.cjs` that sets the `dom.modelcontext.enabled` pref; [docs/harness.md](docs/harness.md) explains how targets and comparisons work. Firefox's prototype exposes a much earlier API ([RESULTS.md](RESULTS.md#firefox)), so most of the spec isn't there to compare yet.
 
 ## Main results
 
-The proofs are in [`WebMCP/Proofs.lean`](WebMCP/Proofs.lean), about the model at spec commit [`7567116`](spec/anchors.json). A state is reachable if some sequence of calls gets there from an empty page, in any order the spec allows. A tool is exposed to an origin if it's that origin's own tool or lists the origin in `exposedTo`. A document is allowed to use tools if the "tools" permissions policy lets it. Proved about the model:
+The proofs are in [`WebMCP/Proofs.lean`](WebMCP/Proofs.lean), about the model at spec commit [`33c77fa`](spec/anchors.json). A state is reachable if some sequence of calls gets there from an empty page, in any order the spec allows. A tool is exposed to an origin if it's that origin's own tool or lists the origin in `exposedToOrigins`. Proved about the model:
 
-- In every reachable state, tool names are unique within a document, every registered tool is valid and lives in a document allowed to use tools, and every `Tool` object's name, `source` and `origin` match the registration it points to.
-- `getTools()` only returns tools exposed to the caller's origin, from documents allowed to use tools that are same origin with the caller or listed in `fromOrigins`.
-- A tool never runs for an origin it isn't exposed to. `executeTool()` rejects before the callback runs, also when started alongside other calls.
+- In every reachable state, tool names are unique within a document, every registered tool is valid, and every `Tool` object's name, `source` and `origin` match the registration it points to.
+- A `ToolSource` only lists tools exposed to the origin of the document that made it, from documents of its one window that are same origin with that document or listed in `fromOrigins`. The list is sorted by name, and empty once the `ToolSource`'s signal is aborted.
+- A tool never runs for an origin it isn't exposed to. `Tool.execute()` rejects before the callback runs, also when started alongside other calls.
+- `Tool.execute()` runs on behalf of the document whose `ToolSource` listed the `Tool`. That document was only given tools exposed to its origin, so the exposure check `execute()` repeats can't fail: it only rejects for an input it can't serialize or clone, or a registration that is gone.
 - A `Tool` whose registration is gone never runs anything again, even if a new tool takes its name.
 - The spec's three `Assert` steps can never fail.
-- The races described in the spec's notes come out as the notes say: unregistering a tool while it executes, aborting an execution, and a tool that unregisters itself.
+- The races described in the spec's notes come out as the notes say: unregistering a tool while it executes, aborting an execution, and a tool that unregisters itself. Calls on one document's tools run in the order they were made.
+- The browser agent is only shown tools that have `naturalLanguageProperties`, in documents allowed to use "tool-composition", under ancestors `composedUnderAncestorOrigins` allows.
 
-For Lean readers, here are the central theorem and the exposure check for one awaited call. `run {} ops` is every way the calls `ops` can play out from an empty page, and `Invariant` includes everything in the first bullet. If the registration behind `tool` isn't exposed to the origin of caller `c`, `executeTool()` rejects with one of three errors:
+For Lean readers, here are the central theorem and the exposure check for one awaited call. `run {} ops` is every way the calls `ops` can play out from an empty page, and `Invariant` includes everything in the first bullet. If the registration behind `tool` isn't exposed to the origin of its caller, the document it was created for (`tool.realm`), `execute()` rejects with one of three errors:
 
 ```lean
 theorem reachable_invariant (ops : List Op) : ∀ p ∈ run {} ops, Invariant p.1
 
 theorem executeTool_not_exposed {s : State} {call k : Nat} {tool : ToolObject}
-    (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) (x : Input) (c : Nat)
+    (ht : (s.toolObjects[call]?).bind (·[k]?) = some tool) (x : Input)
     (hnot : ∀ d ∈ s.tools, d.id = tool.id →
-      toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s c) = false) :
-    (executeTool s call k x c).2 = .err .notAllowed ∨
-    (executeTool s call k x c).2 = .err .typeError ∨
-    (executeTool s call k x c).2 = .err .notFound
+      toolIsExposed (docOrigin s d.doc) d.exposedOrigins (docOrigin s tool.realm) = false) :
+    (executeTool s call k x).2 = .err .typeError ∨
+    (executeTool s call k x).2 = .err .dataClone ∨
+    (executeTool s call k x).2 = .err .notFound
 ```
 
-The other 22 theorems are on the [Proofs page](https://miguelspizza.github.io/webmcp-conformance/WebMCP/Proofs.html), each with a docstring saying what it states. [`WebMCP/Examples.lean`](WebMCP/Examples.lean) checks hand-written traces against the outcomes the spec requires.
+The other theorems are on the [Proofs page](https://miguelspizza.github.io/webmcp-conformance/WebMCP/Proofs.html), each with a docstring saying what it states. [`WebMCP/Examples.lean`](WebMCP/Examples.lean) checks hand-written traces against the outcomes the spec requires.
 
 ## Scope
 
 Covered:
 
-- A fixed frame tree of five documents on three origins (`harnessDocs` in [`Model.lean`](WebMCP/Model.lean)), one of them a cross-origin `<iframe>` that doesn't delegate "tools"
-- `registerTool()`: Web IDL conversion, validation in spec order, schemas, `exposedTo`, unregistration through the signal, permissions policy
-- `getTools()`: `fromOrigins`, which documents and tools the caller sees, the members of each `Tool`, order
-- `executeTool()`: lookup in the `Tool`'s source document, the exposure check, input, results and errors
-- `waitForToolsUntil()`: what it throws and in what order, whether a rejected promise passed to it goes unhandled, and the document's pending tool readiness count
+- A fixed frame tree of five documents on three origins (`harnessDocs` in [`Model.lean`](WebMCP/Model.lean)), one of them a cross-origin `<iframe>` that doesn't delegate "tool-composition"
+- `ToolManager.registerTool()`: Web IDL conversion, validation in spec order, with and without `naturalLanguageProperties`, schemas, annotation hints, `exposedToOrigins`, `composedUnderAncestorOrigins`, unregistration through the signal
+- `ToolSource`: what the constructor throws, `fromOrigins`, which documents and tools it lists for the document that made it, the members of each `Tool`, order, and its `signal`
+- `Tool.execute()`: the caller it runs for, lookup in the `Tool`'s source document, the exposure check, input, results (through JSON, or structured clone for a tool without `naturalLanguageProperties`) and errors
+- `ToolManager.waitForToolsUntil()`: what it throws, and the document's pending tool readiness count
+- Which tools the browser agent may be shown ("is exposed to the browser agent"), in the proofs and examples only: nothing a page can call shows it
 - Calls started from one script before any is awaited (`Op.concurrent`), including aborting an execution's signal, in every order the spec allows
 
 Not covered yet:
 
-- Events, and the callback's own `signal`
+- Events (`change` on a `ToolSource` included), and the callback's own `signal`
 - Calls from several documents' scripts at once
 - Callbacks that do more than settle or unregister their own tool
-- Navigation and unloading, documents in other traversables, opaque origins, other frame trees
-- What a browser agent sees: observations, "tools ready", and `waitForToolsUntil()`'s timeout
+- Navigation and unloading, windows other than the frame tree's (openers, popups), opaque origins, other frame trees
+- Declarative tools (forms)
+- What a browser agent does with tools: observations, "tools ready", and `waitForToolsUntil()`'s timeout
 
 Author-supplied values come from small fixed sets. The header of `Model.lean` lists every simplification.
 
